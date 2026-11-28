@@ -1,0 +1,26 @@
+# docker compose up --build   ->   http://localhost:8080
+services:
+  backend:
+    build: ./backend
+    env_file:
+      - path: .env          # OPENAI_API_KEY (and optional LangSmith keys)
+        required: false
+    environment:
+      # Local embeddings: no API cost for indexing; matches the published retrieval eval.
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-fastembed}
+      CORS_ORIGINS: '["http://localhost:8080"]'
+    volumes:
+      - hr-state:/app/state   # SQLite DB, vector index, model cache, chat checkpoints
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  hr-state:

@@ -1,0 +1,70 @@
+{"q": "How many days off do I get if I'm ill?", "doc": "leave-policy", "sections": ["4.2 Sick Leave"]}
+{"q": "Do I need a doctor's note when I'm off sick for three days?", "doc": "leave-policy", "sections": ["4.2 Sick Leave"]}
+{"q": "Can I roll over unused vacation days into next year?", "doc": "leave-policy", "sections": ["6. Carry Forward and Lapse", "4.1 Annual Leave"]}
+{"q": "How early must I request planned vacation?", "doc": "leave-policy", "sections": ["7. Application Process and Notice", "4.1 Annual Leave"]}
+{"q": "How long is paid leave for new mothers?", "doc": "leave-policy", "sections": ["4.4 Maternity Leave"]}
+{"q": "Time off for fathers after a baby is born", "doc": "leave-policy", "sections": ["4.5 Paternity Leave"]}
+{"q": "Can I use annual leave while I'm still on probation?", "doc": "leave-policy", "sections": ["9. Leave During Probation"]}
+{"q": "Leave when a family member passes away", "doc": "leave-policy", "sections": ["4.6 Bereavement Leave"]}
+{"q": "How fast does my manager have to approve a leave request?", "doc": "leave-policy", "sections": ["8. Approval Workflow and SLA"]}
+{"q": "Does the leave policy cover contractors?", "doc": "leave-policy", "sections": ["10. Contract Employees"]}
+{"q": "Which festivals are company holidays this year?", "doc": "public-holiday-policy", "sections": ["3. Public Holidays 2026"]}
+{"q": "What do I get if I have to work on Diwali?", "doc": "public-holiday-policy", "sections": ["6.2 Compensation", "6.1 When It Applies"]}
+{"q": "How many restricted holidays can I pick?", "doc": "public-holiday-policy", "sections": ["4.1 Entitlement", "4.2 Optional Holiday List 2026"]}
+{"q": "How many days a week can developers work remotely?", "doc": "work-from-home-policy", "sections": ["3.1 Hybrid Streams"]}
+{"q": "Is the Support team allowed to work from home?", "doc": "work-from-home-policy", "sections": ["3.2 Support Stream"]}
+{"q": "Will the company pay for my home broadband?", "doc": "work-from-home-policy", "sections": ["5.1 Internet Allowance"]}
+{"q": "Budget for a monitor and chair for my home office", "doc": "work-from-home-policy", "sections": ["5.2 Home Office Equipment"]}
+{"q": "Extra pay for working nights", "doc": "shift-attendance-policy", "sections": ["3. Shifts and Allowances"]}
+{"q": "How much notice do I need to change my shift?", "doc": "shift-attendance-policy", "sections": ["4.2 Shift Change Requests"]}
+{"q": "Can I swap shifts with a colleague?", "doc": "shift-attendance-policy", "sections": ["4.3 Shift Swaps"]}
+{"q": "What happens if I keep coming in late?", "doc": "shift-attendance-policy", "sections": ["6.2 Late Arrival"]}
+{"q": "Maximum night shifts in a row", "doc": "shift-attendance-policy", "sections": ["5.2 Night Shift Limit"]}
+{"q": "What rate is extra-hours work paid at?", "doc": "overtime-compoff-policy", "sections": ["5.1 Overtime Pay"]}
+{"q": "How long is a comp off valid?", "doc": "overtime-compoff-policy", "sections": ["5.2 Compensatory Off"]}
+{"q": "Is there a limit on overtime hours?", "doc": "overtime-compoff-policy", "sections": ["6. Overtime Cap"]}
+{"q": "Can managers fly business class?", "doc": "travel-policy", "sections": ["5.1 Flights"]}
+{"q": "Maximum hotel cost per night in Bengaluru", "doc": "travel-policy", "sections": ["6. Accommodation"]}
+{"q": "Daily food allowance on an international trip", "doc": "travel-policy", "sections": ["7. Meals and Per Diem"]}
+{"q": "How far in advance should I book flights for a domestic trip?", "doc": "travel-policy", "sections": ["4.2 Advance Booking"]}
+{"q": "Mileage rate for using my own car", "doc": "travel-policy", "sections": ["5.3 Local Travel"]}
+{"q": "Deadline for submitting an expense claim", "doc": "expense-reimbursement-policy", "sections": ["4.1 Deadline"]}
+{"q": "Who needs to approve a claim of 60,000 rupees?", "doc": "expense-reimbursement-policy", "sections": ["5. Approval Matrix"]}
+{"q": "Do I need receipts for small expenses?", "doc": "expense-reimbursement-policy", "sections": ["4.2 Receipts"]}
+{"q": "Is alcohol at a client dinner reimbursable?", "doc": "expense-reimbursement-policy", "sections": ["8. Non-reimbursable Expenses", "7.1 Team Meals"]}
+{"q": "When does salary get credited each month?", "doc": "payroll-policy", "sections": ["3.1 Pay Date"]}
+{"q": "What percentage of CTC is basic pay?", "doc": "payroll-policy", "sections": ["4. Salary Structure"]}
+{"q": "Can I get a salary advance?", "doc": "payroll-policy", "sections": ["7. Salary Advance"]}
+{"q": "Last date to submit tax saving proofs", "doc": "payroll-policy", "sections": ["6.2 Proofs", "6.1 Declarations"]}
+{"q": "How much is the family health insurance cover?", "doc": "employee-benefits-policy", "sections": ["4.1 Cover"]}
+{"q": "Can I add my parents to the medical insurance?", "doc": "employee-benefits-policy", "sections": ["4.2 Parents Top-Up"]}
+{"q": "Free counselling sessions for employees", "doc": "employee-benefits-policy", "sections": ["8. Employee Assistance Programme"]}
+{"q": "Can I accept a gift from a vendor?", "doc": "code-of-conduct", "sections": ["4.1 Accepting Gifts", "4.2 Gifts Above the Limit"]}
+{"q": "Can I do freelance work on weekends?", "doc": "code-of-conduct", "sections": ["6.3 Outside Employment"]}
+{"q": "How often must I change my password?", "doc": "it-security-policy", "sections": ["3.1 Password Requirements"]}
+{"q": "I lost my laptop, what should I do?", "doc": "it-security-policy", "sections": ["8.1 What to Report", "8.2 Reporting Timeline"]}
+{"q": "Can I use a pen drive at work?", "doc": "it-security-policy", "sections": ["4.3 Removable Media"]}
+{"q": "How long does the company keep my payroll records?", "doc": "data-privacy-policy", "sections": ["5. Data Retention"]}
+{"q": "How do I report sexual harassment and by when?", "doc": "posh-policy", "sections": ["5.1 Timeline", "4.1 Composition"]}
+{"q": "How do I raise a complaint about my manager anonymously?", "doc": "grievance-whistleblower-policy", "sections": ["4.2 Reporting Channels", "3.1 What Is a Grievance", "3.3 Step 2: HR Business Partner"]}
+{"q": "Yearly training budget per employee", "doc": "learning-development-policy", "sections": ["3.1 Amount"]}
+{"q": "Will the company pay for my AWS certification exam?", "doc": "learning-development-policy", "sections": ["5.1 Exam Fees"]}
+{"q": "Do I have to stay with the company after sponsored training?", "doc": "learning-development-policy", "sections": ["7.1 Service Bond"]}
+{"q": "When are appraisal increments effective?", "doc": "performance-review-policy", "sections": ["6. Increments and Promotions"]}
+{"q": "How long does a performance improvement plan last?", "doc": "performance-review-policy", "sections": ["7.2 Duration and Process", "7.1 When It Applies"]}
+{"q": "How long is the probation period for new joiners?", "doc": "onboarding-probation-policy", "sections": ["6.1 Duration"]}
+{"q": "What documents do I submit after joining?", "doc": "onboarding-probation-policy", "sections": ["3.3 Joining Documents"]}
+{"q": "Notice period when a manager resigns", "doc": "exit-separation-policy", "sections": ["3.1 Notice Requirements"]}
+{"q": "When will I receive my full and final settlement?", "doc": "exit-separation-policy", "sections": ["7.1 Timeline"]}
+{"q": "Can I take my remaining leave during notice period?", "doc": "exit-separation-policy", "sections": ["4. Leave During the Notice Period", "5. Leave Encashment"]}
+{"q": "Can I pay instead of serving my notice?", "doc": "exit-separation-policy", "sections": ["3.3 Notice Buyout"]}
+{"q": "PF contribution", "doc": "payroll-policy", "sections": ["4. Salary Structure"]}
+{"q": "HRA non-metro", "doc": "payroll-policy", "sections": ["4. Salary Structure"]}
+{"q": "per diem USD", "doc": "travel-policy", "sections": ["7. Meals and Per Diem"]}
+{"q": "tier 2 hotel cap", "doc": "travel-policy", "sections": ["6. Accommodation"]}
+{"q": "MFA VPN", "doc": "it-security-policy", "sections": ["3.2 Multi-Factor Authentication"]}
+{"q": "POSH complaint deadline", "doc": "posh-policy", "sections": ["5.1 Timeline"]}
+{"q": "PIP duration", "doc": "performance-review-policy", "sections": ["7.2 Duration and Process", "7.1 When It Applies"]}
+{"q": "comp-off expiry", "doc": "overtime-compoff-policy", "sections": ["5.2 Compensatory Off"]}
+{"q": "leave encashment at exit", "doc": "exit-separation-policy", "sections": ["5. Leave Encashment"]}
+{"q": "payroll cut-off date", "doc": "payroll-policy", "sections": ["3.2 Payroll Cut-off"]}

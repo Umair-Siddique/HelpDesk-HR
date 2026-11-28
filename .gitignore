@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+
+# Generated RAG artefacts (rebuilt by `python -m app.rag.ingest`)
+backend/data/vectorstore/
+backend/data/models/
+
+# Generated databases (rebuilt by `python -m app.db.seed`) and eval runs
+backend/data/*.db
+backend/data/*.db-shm
+backend/data/*.db-wal
+backend/eval/results/
+
+# Private: client brief and client-facing deliverables
+project_req.txt
+deliverables/
