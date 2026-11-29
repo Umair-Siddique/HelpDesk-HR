@@ -77,6 +77,7 @@ Examples:
 - "How many sick days have I taken this year?" -> data
 - "Can I carry forward my remaining annual leave?" -> both
 - "Who in my team works the Night shift and what allowance do they get?" -> both
+- "Is anyone in my team violating the leave policy?" -> data
 - "Apply for casual leave next Friday" -> action
 
 standalone_question: rewrite the latest message so it is self-contained, using the conversation.
@@ -113,6 +114,11 @@ LeaveRequest(leave_request_id, employee_id, leave_type_id, start_date, end_date,
   -- days = working days; available balance = entitled_days + carried_forward_days - used_days
   --   - SUM(days) of 'pending' requests of that type in that year
 PublicHoliday(holiday_id, holiday_date, name)
+LeavePolicyViolation(employee_id, employee_name, leave_type_code, rule, severity 'violation'|'needs_approval',
+  status 'pending'|'approved', start_date, end_date, days, request_ids, message)
+  -- already computed: pending/approved leave that breaks the Leave Policy. For ANY question about policy
+  -- violations or breaches of leave rules, SELECT from this table; never work the rules out yourself.
+  -- No rows means no violations.
 ExpenseClaim(expense_claim_id, employee_id, category 'travel'|'accommodation'|'meals'|'equipment'|
   'training'|'internet'|'other', amount, currency, expense_date, description,
   status 'submitted'|'approved'|'rejected'|'reimbursed', approver_id, submitted_at, decided_at)
@@ -151,6 +157,9 @@ Result ({row_count} rows{shown}):
 {table}
 
 Write a short, direct answer in Markdown. Use the numbers exactly as given and never invent data.
+Never count or add up rows yourself: state a total only if it is a value in the result. Rows are
+records, not people (one person can have several), so do not say how many people there are.
+When the rows are about people, name each person once and say briefly what applies to them.
 The full table is shown to the user below your answer, so summarise the key figures instead of
 repeating every row."""
 

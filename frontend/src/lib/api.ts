@@ -23,6 +23,7 @@ import type {
   LeaveRequestCreate,
   LeaveRequestCreated,
   LeaveType,
+  LeaveViolation,
   Role,
   Shift,
   Stream,
@@ -133,6 +134,8 @@ export const api = {
 
   allocate: (body: AllocationCreate) => post<Employee>("/allocations", body),
 
+  leaveViolations: (params?: { manager_id?: number; employee_id?: number }) =>
+    request<LeaveViolation[]>(withParams("/leave/violations", params)),
   leaveTypes: () => request<LeaveType[]>("/leave/types"),
   leaveBalances: (employeeId: number, year?: number) =>
     request<LeaveBalance[]>(withParams(`/employees/${employeeId}/leave-balances`, { year })),

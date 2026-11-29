@@ -400,3 +400,17 @@ export interface ChatStats {
   feedback_down: number;
   helpful_rate: number | null;
 }
+
+export interface LeaveViolation {
+  employee_id: number;
+  employee_name: string;
+  leave_type_code: string;
+  rule: string;
+  severity: "violation" | "needs_approval";
+  status: LeaveStatus;
+  start_date: string;
+  end_date: string;
+  days: number;
+  request_ids: number[];
+  message: string;
+}

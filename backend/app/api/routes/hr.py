@@ -19,6 +19,7 @@ from app.schemas.hr import (
     LeaveRequestCreated,
     LeaveRequestOut,
     LeaveTypeOut,
+    LeaveViolationOut,
 )
 from app.services import expenses, leave
 
@@ -102,6 +103,17 @@ def list_leave_requests(
     if manager_id is not None:
         query = query.where(Emp.manager_id == manager_id)
     return [_leave_out(r) for r in db.scalars(query).unique()]
+
+
+@router.get("/leave/violations", response_model=list[LeaveViolationOut], tags=["leave"])
+def leave_violations(db: DB, employee_id: int | None = None, manager_id: int | None = None):
+    """Pending or approved leave that breaks a Leave Policy rule."""
+    ids = None
+    if employee_id is not None:
+        ids = [employee_id]
+    elif manager_id is not None:
+        ids = list(db.scalars(select(Employee.employee_id).where(Employee.manager_id == manager_id)))
+    return leave.violation_report(db, employee_ids=ids)
 
 
 @router.post(

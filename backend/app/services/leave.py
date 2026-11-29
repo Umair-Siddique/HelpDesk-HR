@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.errors import ConflictError, NotFoundError, ValidationError
 from app.db.models import Employee, LeaveBalance, LeaveRequest, LeaveType, PublicHoliday
 from app.services.calendar import working_days
+from app.services.leave_rules import ACTIVE_STATUSES, LeaveRecord, Violation, find_violations
 
 ADVANCE_NOTICE_DAYS = 3  # Policy §5: planned leave must be applied 3 days in advance
 SICK_DOC_THRESHOLD_DAYS = 2  # Policy §4.2: medical documentation beyond 2 consecutive days
@@ -19,6 +20,53 @@ def _holidays(db: Session, start: date, end: date) -> list[date]:
             select(PublicHoliday.holiday_date).where(PublicHoliday.holiday_date.between(start, end))
         )
     )
+
+
+def _record(r: LeaveRequest) -> LeaveRecord:
+    return LeaveRecord(r.leave_request_id, r.employee_id, r.leave_type.code, r.start_date, r.end_date,
+                       r.days, r.status)
+
+
+def policy_violations(
+    db: Session, *, employee_ids: list[int] | None = None, extra: LeaveRecord | None = None
+) -> list[Violation]:
+    """Pending/approved leave that breaks the policy. `extra` is a not-yet-saved application."""
+    query = (
+        select(LeaveRequest)
+        .options(joinedload(LeaveRequest.leave_type))
+        .where(LeaveRequest.status.in_(ACTIVE_STATUSES))
+    )
+    people = select(Employee.employee_id, Employee.joining_date)
+    if employee_ids is not None:
+        query = query.where(LeaveRequest.employee_id.in_(employee_ids))
+        people = people.where(Employee.employee_id.in_(employee_ids))
+    records = [_record(r) for r in db.scalars(query)]
+    if extra is not None:
+        records.append(extra)
+    joining = {i: d for i, d in db.execute(people)}
+    holidays = db.scalars(select(PublicHoliday.holiday_date))
+    return find_violations(records, joining, holidays)
+
+
+def violation_report(db: Session, *, employee_ids: list[int] | None = None) -> list[dict]:
+    people = {e.employee_id: e for e in db.scalars(select(Employee))}
+    rows = [
+        {
+            "employee_id": v.employee_id,
+            "employee_name": people[v.employee_id].name,
+            "leave_type_code": v.code,
+            "rule": v.rule,
+            "severity": v.severity,
+            "status": v.status,
+            "start_date": min(r.start for r in v.records),
+            "end_date": max(r.end for r in v.records),
+            "days": sum(r.days for r in v.records),
+            "request_ids": [r.request_id for r in v.records],
+            "message": v.message,
+        }
+        for v in policy_violations(db, employee_ids=employee_ids)
+    ]
+    return sorted(rows, key=lambda x: x["start_date"], reverse=True)
 
 
 def get_leave_type(db: Session, leave_type_id: int) -> LeaveType:
@@ -131,6 +179,13 @@ def check_leave_application(
             )
 
     notes: list[str] = []
+    candidate = LeaveRecord(None, employee_id, leave_type.code, start_date, end_date, days, "pending")
+    for violation in policy_violations(db, employee_ids=[employee_id], extra=candidate):
+        if candidate not in violation.records:
+            continue
+        if violation.severity == "violation":
+            raise ValidationError(violation.message)
+        notes.append(violation.message + ".")
     if leave_type.code == "SICK" and days > SICK_DOC_THRESHOLD_DAYS:
         notes.append("Medical documentation is mandatory for sick leave longer than 2 consecutive days.")
     if employee.employment_type == "contract":
@@ -183,6 +238,10 @@ def decide_leave_request(
         raise NotFoundError(f"Approver {approver_id} not found")
 
     if action == "approve":
+        # Re-checked here too: requests saved before a rule existed must not get approved.
+        for violation in policy_violations(db, employee_ids=[request.employee_id]):
+            if violation.severity == "violation" and any(r.request_id == request_id for r in violation.records):
+                raise ValidationError(f"Cannot approve: {violation.message}")
         if request.leave_type.tracks_balance:
             balance = db.scalar(
                 select(LeaveBalance).where(

@@ -166,7 +166,7 @@ start of each turn.
 | **SQLite** | Zero setup for the demo. Its authorizer API makes row-level security for LLM SQL simple. | Postgres (use RLS policies when deploying for real) |
 | **LangGraph** | Explicit state machine: conditional routing, parallel branches, retries, `interrupt()` for human approval, checkpointed memory | Plain LangChain agents (opaque loops, hard to test), CrewAI (less control) |
 | **Chroma** | Embedded and persistent, metadata filters (`status`, `category`), no server | FAISS (no metadata filtering or persistence by default), pgvector (needs Postgres) |
-| **BM25 + RRF** | Catches exact terms that embeddings blur; RRF needs no score calibration | Vector only (88.6% vs 94.3% hit@3) |
+| **BM25 + RRF** | Catches exact terms that embeddings blur; RRF needs no score calibration | Vector + rerank without BM25 (91.4% vs 94.3% hit@3) |
 | **FlashRank cross-encoder** | Local and fast on CPU (ONNX), clearly better ranking | Cohere Rerank (paid API), no reranker |
 | **fastembed** | Free local embeddings, so the retrieval eval runs offline | OpenAI embeddings (supported, slightly paid) |
 | **React + TanStack Query** | Typed UI, server-state caching, optimistic chat updates | Streamlit (the legacy app: hard to build approvals and role-based UI) |
@@ -175,7 +175,7 @@ start of each turn.
 
 ## 9. Testing strategy
 
-69 tests run in about 10 seconds with **no API key and no tokens**. A `ScriptedLLM` replaces
+75 tests run in about 10 seconds with **no API key and no tokens**. A `ScriptedLLM` replaces
 ChatOpenAI and returns pre-written structured outputs, and `DeterministicFakeEmbedding`
 replaces the embedding model.
 
@@ -186,6 +186,7 @@ replaces the embedding model.
 | `test_sql_guard.py` | 23 safety cases: writes, PRAGMA, ATTACH, `sqlite_master`, `load_extension`, `main.` bypass via subquery and CTE, role scoping, row cap, timeout, file unchanged |
 | `test_assistant.py` | Routing, fast path, router-planned RAG, SQL self-correction within scope, parallel "both", interrupt → approve / reject, missing info, rule violations, permissions, memory across turns |
 | `test_chat_api.py` | SSE event sequence, thread ownership, approval over HTTP, double-approve 409, expiry, feedback and stats |
+| `test_leave_rules.py` | Leave Policy limits on apply and approve, back-to-back requests, row-scoped violations table, REST report |
 | `test_eval.py` | Scoring functions of the evaluation harness |
 | `test_concurrency.py` | Lazy components (vector store, retriever, graphs) are built exactly once under concurrent first requests |
 

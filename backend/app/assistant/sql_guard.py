@@ -24,9 +24,11 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from datetime import date
 from pathlib import Path
 
 from app.core.errors import DomainError
+from app.services.leave_rules import ACTIVE_STATUSES, LeaveRecord, find_violations
 
 ALLOWED_TABLES = frozenset({
     "Employee", "Role", "Shift", "Stream", "EmployeeAllocation",
@@ -35,6 +37,8 @@ ALLOWED_TABLES = frozenset({
 # Tables holding personal records -> column that identifies the owner.
 PERSONAL_TABLES = {"LeaveBalance": "employee_id", "LeaveRequest": "employee_id", "ExpenseClaim": "employee_id"}
 BLOCKED_FUNCTIONS = frozenset({"load_extension", "randomblob", "zeroblob", "fts3_tokenizer", "readfile", "writefile"})
+# Computed per connection from the same rules the leave service enforces.
+VIOLATION_TABLE = "LeavePolicyViolation"
 MAX_SQL_LENGTH = 4000
 
 _STRING_OR_COMMENT = re.compile(r"('(?:[^']|'')*')|(--[^\n]*|/\*.*?\*/)", re.S)
@@ -119,8 +123,8 @@ def _authorizer(scoped: frozenset[str]):
         if action == sqlite3.SQLITE_READ:
             if db_name is None:  # a CTE name; the tables inside the CTE are checked on their own
                 return ok
-            if db_name == "temp":  # our row-level-security views
-                return ok if arg1 in scoped else deny
+            if db_name == "temp":  # our row-level-security views and the violations table
+                return ok if arg1 in scoped or arg1 == VIOLATION_TABLE else deny
             if arg1 not in ALLOWED_TABLES:
                 return deny
             if arg1 in scoped and source not in scoped:  # base table read that bypasses the view
@@ -133,6 +137,35 @@ def _authorizer(scoped: frozenset[str]):
     return authorize
 
 
+def _create_violation_table(conn: sqlite3.Connection, scope: SQLScope) -> None:
+    """Fill a TEMP table with policy violations, limited to the people this user may see."""
+    sql = ("SELECT r.leave_request_id, r.employee_id, t.code, r.start_date, r.end_date, r.days, r.status "
+           "FROM main.LeaveRequest r JOIN main.LeaveType t ON t.leave_type_id = r.leave_type_id "
+           f"WHERE r.status IN {ACTIVE_STATUSES}")
+    if scope.employee_ids is not None:
+        sql += f" AND r.employee_id IN ({','.join(str(int(i)) for i in scope.employee_ids) or 'NULL'})"
+    records = [
+        LeaveRecord(i, e, c, date.fromisoformat(s), date.fromisoformat(end), d, st)
+        for i, e, c, s, end, d, st in conn.execute(sql)
+    ]
+    names, joining = {}, {}
+    for employee_id, name, joined in conn.execute("SELECT employee_id, name, joining_date FROM main.Employee"):
+        names[employee_id] = name
+        if joined:
+            joining[employee_id] = date.fromisoformat(joined)
+    holidays = [date.fromisoformat(r[0]) for r in conn.execute("SELECT holiday_date FROM main.PublicHoliday")]
+    conn.execute(f"CREATE TEMP TABLE {VIOLATION_TABLE} (employee_id INTEGER, employee_name TEXT, "
+                 "leave_type_code TEXT, rule TEXT, severity TEXT, status TEXT, start_date TEXT, end_date TEXT, "
+                 "days REAL, request_ids TEXT, message TEXT)")
+    conn.executemany(f"INSERT INTO temp.{VIOLATION_TABLE} VALUES (?,?,?,?,?,?,?,?,?,?,?)", [
+        (v.employee_id, names.get(v.employee_id), v.code, v.rule, v.severity, v.status,
+         min(r.start for r in v.records).isoformat(), max(r.end for r in v.records).isoformat(),
+         sum(r.days for r in v.records), ", ".join(str(r.request_id) for r in v.records), v.message)
+        for v in find_violations(records, joining, holidays)
+    ])
+    conn.commit()
+
+
 def open_connection(db_path: Path, scope: SQLScope) -> sqlite3.Connection:
     conn = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True, check_same_thread=False)
     scoped: set[str] = set()
@@ -141,6 +174,7 @@ def open_connection(db_path: Path, scope: SQLScope) -> sqlite3.Connection:
         for table, column in PERSONAL_TABLES.items():
             conn.execute(f'CREATE TEMP VIEW "{table}" AS SELECT * FROM main."{table}" WHERE "{column}" IN ({ids})')
             scoped.add(table)
+    _create_violation_table(conn, scope)
     conn.execute("PRAGMA query_only = ON")
     conn.set_authorizer(_authorizer(frozenset(scoped)))
     return conn

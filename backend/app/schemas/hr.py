@@ -6,6 +6,20 @@ from pydantic import BaseModel, ConfigDict, Field
 ExpenseCategory = Literal["travel", "accommodation", "meals", "equipment", "training", "internet", "other"]
 
 
+class LeaveViolationOut(BaseModel):
+    employee_id: int
+    employee_name: str
+    leave_type_code: str
+    rule: str
+    severity: str
+    status: str
+    start_date: date
+    end_date: date
+    days: float
+    request_ids: list[int]
+    message: str
+
+
 class LeaveTypeOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

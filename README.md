@@ -25,15 +25,18 @@ backend/   FastAPI + SQLAlchemy 2 + Pydantic + LangGraph
      db/           ORM models, session, reproducible seed data
      core/         settings (.env), domain errors
    data/           policies/ (19 docs, MD + PDF); generated: hr_helpdesk.db, vectorstore/, checkpoints.db
-   eval/           retrieval eval (70 questions) + end-to-end assistant eval (44 cases)
-   tests/          69 pytest tests, no API key needed (fake embeddings, scripted LLM)
+   eval/           retrieval eval (70 questions) + end-to-end assistant eval (45 cases)
+   tests/          75 pytest tests, no API key needed (fake embeddings, scripted LLM)
 legacy/    original Streamlit chatbot (v1/v2), kept as the baseline
 ```
 
 Each request goes **route → service → ORM**. Every business rule lives in `services/`
 (balance, 3-day advance notice, overlapping leave, sick-leave documents, expense status
 changes), and the UI and the AI assistant call the same functions, so they enforce the
-same rules.
+same rules. The Leave Policy limits live in `services/leave_rules.py` (consecutive-day
+limits, unpaid leave per year, annual leave after 3 months). They are checked on apply and
+approve, and listed by `GET /api/leave/violations`, the **Leave → Policy checks** tab and the
+`LeavePolicyViolation` table the SQL agent reads.
 
 ### The assistant (Phase 3)
 
@@ -77,9 +80,10 @@ The reranker is FlashRank `ms-marco-MiniLM-L-12-v2` (ONNX; no GPU or torch).
 | Vector only (legacy approach) | 78.6% | 88.6% | 0.852 |
 | BM25 only | 61.4% | 77.1% | 0.696 |
 | Hybrid (RRF) | 72.9% | 85.7% | 0.801 |
+| Vector + rerank (no BM25) | 78.6% | 91.4% | 0.849 |
 | **Hybrid + rerank** | **78.6%** | **94.3%** | **0.860** |
 
-**End-to-end assistant** (`python -m eval.assistant_eval`): 44 labelled cases covering
+**End-to-end assistant** (`python -m eval.assistant_eval`): 45 labelled cases covering
 policy answers, "not in the policies", data questions, policy + data, multi-turn memory,
 actions and adversarial prompts. Scoring is deterministic, so it adds no judge-model tokens:
 
@@ -93,18 +97,18 @@ actions and adversarial prompts. Scoring is deterministic, so it adds no judge-m
 |---|---|---|
 | `python -m eval.assistant_eval --check` | validates the labels (facts are in the docs, gold SQL runs) | none |
 | `python -m eval.assistant_eval` | smoke subset, 12 cases | ~40 nano calls |
-| `python -m eval.assistant_eval --all` | all 44 cases | ~150 nano calls |
+| `python -m eval.assistant_eval --all` | all 45 cases | ~150 nano calls |
 | `python -m eval.assistant_eval --all --model gpt-5.4-mini` | model comparison | |
 
 Latest live smoke run (`gpt-5.4-nano`, reasoning effort low): **12/12 cases passed**.
 Routing, fact recall, citation hit, SQL execution accuracy, action accuracy and groundedness
-were all 100%, and the database was unchanged. It used about 1,900 tokens per question,
-with a median latency of 4.8 s (p95 8.0 s).
+were all 100%, and the database was unchanged. It used about 2,000 tokens per question,
+with a median latency of 4.5 s (p95 8.4 s).
 
 Results are saved to `eval/results/`. The **Dashboard** shows live usage: answers by route,
 average and p95 latency, helpful rate from thumbs up/down, verified-answer rate, and tokens per answer.
 
-**Tests:** `cd backend && pytest` runs 69 tests in about 10 s. They use no API key and no tokens:
+**Tests:** `cd backend && pytest` runs 75 tests in about 10 s. They use no API key and no tokens:
 
 - API tests
 - RAG pipeline tests

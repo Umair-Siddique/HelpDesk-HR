@@ -7,6 +7,7 @@ import { formatDate, formatDays } from "../lib/format";
 import type { LeaveRequestCreated } from "../lib/types";
 import { useToast } from "../components/toast";
 import {
+  Badge,
   Button,
   Card,
   EmptyState,
@@ -23,7 +24,7 @@ import {
   Textarea,
 } from "../components/ui";
 
-type Tab = "requests" | "apply" | "holidays";
+type Tab = "requests" | "apply" | "checks" | "holidays";
 const STATUSES = ["pending", "approved", "rejected", "cancelled", ""] as const;
 
 function useInvalidateLeave() {
@@ -236,6 +237,55 @@ function Apply() {
   );
 }
 
+function PolicyChecks() {
+  const { user } = useCurrentUser();
+  // Managers see their team, employees see themselves, HR sees everyone.
+  const params =
+    user?.access_role === "manager"
+      ? { manager_id: user.employee_id }
+      : user?.access_role === "employee"
+        ? { employee_id: user.employee_id }
+        : undefined;
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["leave-requests", "violations", params],
+    queryFn: () => api.leaveViolations(params),
+    enabled: !!user,
+  });
+
+  return (
+    <Card title="Leave that breaks the Leave Policy (pending and approved)">
+      <ErrorBanner error={error} />
+      {isLoading && <Spinner />}
+      {data && data.length === 0 && <EmptyState>No policy violations found.</EmptyState>}
+      {data && data.length > 0 && (
+        <Table head={["Employee", "Leave", "Dates", "Days", "Status", "Problem"]}>
+          {data.map((v) => (
+            <tr key={`${v.rule}-${v.request_ids.join("-")}`}>
+              <Td>{v.employee_name}</Td>
+              <Td>{v.leave_type_code}</Td>
+              <Td>
+                {formatDate(v.start_date)} – {formatDate(v.end_date)}
+              </Td>
+              <Td>{v.days}</Td>
+              <Td>
+                <StatusBadge status={v.status} />
+              </Td>
+              <Td>
+                <Badge tone={v.severity === "violation" ? "red" : "amber"}>
+                  {v.severity === "violation" ? "Violation" : "Needs approval"}
+                </Badge>
+                <div className="mt-1 text-xs text-slate-600">
+                  {v.message} (request #{v.request_ids.join(", #")})
+                </div>
+              </Td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </Card>
+  );
+}
+
 function Holidays() {
   const year = new Date().getFullYear();
   const { data, isLoading } = useQuery({ queryKey: ["holidays", year], queryFn: () => api.holidays(year) });
@@ -275,6 +325,7 @@ export default function Leave() {
             options={[
               { value: "requests", label: "Requests" },
               { value: "apply", label: "Apply" },
+              { value: "checks", label: "Policy checks" },
               { value: "holidays", label: "Holidays" },
             ]}
           />
@@ -282,6 +333,7 @@ export default function Leave() {
       />
       {tab === "requests" && <Requests />}
       {tab === "apply" && <Apply />}
+      {tab === "checks" && <PolicyChecks />}
       {tab === "holidays" && <Holidays />}
     </>
   );

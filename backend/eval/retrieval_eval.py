@@ -2,12 +2,13 @@
 
     python -m eval.retrieval_eval            # run from backend/
 
-Compares four retrieval strategies on a labelled question set
+Compares five retrieval strategies on a labelled question set
 (eval/retrieval_questions.jsonl: question -> expected doc + acceptable sections):
 
   vector          semantic search only (what the legacy app did, with k=1/2)
   bm25            keyword search only
   hybrid          vector + BM25 fused with Reciprocal Rank Fusion
+  vector+rerank   vector only, then reranking (shows what BM25 itself adds)
   hybrid+rerank   hybrid, then cross-encoder reranking (the production setting)
 
 Metrics (section-level unless stated):
@@ -23,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.core.config import get_settings
-from app.rag.retriever import HybridRetriever
+from app.rag.retriever import HybridRetriever, RetrievedChunk
 from app.rag.service import get_index, get_reranker
 
 HERE = Path(__file__).resolve().parent
@@ -47,6 +48,12 @@ def ranked_ids(strategy: str, retriever: HybridRetriever, question: str, k: int 
             return [r.chunk_id for r in retriever.search(question, k=k)]
         finally:
             retriever.reranker = reranker
+    if strategy == "vector+rerank":
+        ids = [cid for cid, _ in retriever.vector_search(question, retriever.settings.rerank_candidates, ACTIVE)]
+        chunks = [RetrievedChunk(chunk_id=i, text=retriever.by_id[i].page_content,
+                                 metadata=dict(retriever.by_id[i].metadata)) for i in ids]
+        scores = retriever.reranker.score(question, chunks)
+        return [c.chunk_id for c, _ in sorted(zip(chunks, scores), key=lambda x: -x[1])][:k]
     if strategy == "hybrid+rerank":
         return [r.chunk_id for r in retriever.search(question, k=k)]
     raise ValueError(strategy)
@@ -97,7 +104,7 @@ def main() -> None:
     retriever = HybridRetriever(index, settings, reranker=get_reranker())
     questions = load_questions()
 
-    results = [evaluate(s, retriever, questions) for s in ("vector", "bm25", "hybrid", "hybrid+rerank")]
+    results = [evaluate(s, retriever, questions) for s in ("vector", "bm25", "hybrid", "vector+rerank", "hybrid+rerank")]
 
     print(f"\nRetrieval eval · {len(questions)} questions · {index.model_label} · reranker={settings.reranker_model}\n")
     print(f"{'strategy':<15}{'hit@1':>8}{'hit@3':>8}{'hit@5':>8}{'mrr@10':>8}{'doc@3':>8}{'ms/q':>8}")
