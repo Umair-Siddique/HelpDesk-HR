@@ -29,7 +29,8 @@ backend/data/models/
 backend/data/*.db
 backend/data/*.db-shm
 backend/data/*.db-wal
-backend/eval/results/
+backend/eval/results/*
+!backend/eval/results/model_comparison.md
 
 # Private: client brief and client-facing deliverables
 project_req.txt

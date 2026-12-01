@@ -20,6 +20,9 @@ langchain-community>=0.4
 langchain-text-splitters>=1.0
 langgraph>=1.0
 langgraph-checkpoint-sqlite>=3.0   # durable chat memory + paused approvals
+
+# --- Knowledge graph ---
+neo4j>=5.28                # Neo4j driver (graph route, explorer)
 langsmith>=0.4
 openai>=1.0
 python-dotenv>=1.0

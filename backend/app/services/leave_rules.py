@@ -17,6 +17,33 @@ MAX_CONSECUTIVE_DAYS = {"CASUAL": 2, "PATERNITY": 5, "BEREAVEMENT": 3}
 MAX_DAYS_PER_YEAR = {"UNPAID": 30}  # §4.7
 ANNUAL_LEAVE_WAIT_MONTHS = 3  # §9: usable only after 3 months of service
 
+# Where each enforced rule is written in the Leave Policy (doc_id, section), keyed by
+# (leave type code, rule). The knowledge graph links violations to these sections.
+RULE_SOURCES = {
+    ("CASUAL", "max_consecutive_days"): ("leave-policy", "4.3 Casual Leave"),
+    ("PATERNITY", "max_consecutive_days"): ("leave-policy", "4.5 Paternity Leave"),
+    ("BEREAVEMENT", "max_consecutive_days"): ("leave-policy", "4.6 Bereavement Leave"),
+    ("UNPAID", "max_days_per_year"): ("leave-policy", "4.7 Unpaid Leave"),
+    ("ANNUAL", "probation"): ("leave-policy", "9. Leave During Probation"),
+    ("CASUAL", "casual_with_annual"): ("leave-policy", "4.3 Casual Leave"),
+}
+
+
+def enforced_rules() -> list[dict]:
+    """The enforced limits as plain records (used to build the knowledge graph)."""
+    rows = [{"code": c, "rule": "max_consecutive_days", "value": v, "unit": "working days",
+             "text": f"{c.title()} leave: at most {v} consecutive working days"} for c, v in MAX_CONSECUTIVE_DAYS.items()]
+    rows += [{"code": c, "rule": "max_days_per_year", "value": v, "unit": "days",
+              "text": f"{c.title()} leave: at most {v} days per year"} for c, v in MAX_DAYS_PER_YEAR.items()]
+    rows.append({"code": "ANNUAL", "rule": "probation", "value": ANNUAL_LEAVE_WAIT_MONTHS, "unit": "months",
+                 "text": f"Annual leave can be used only after {ANNUAL_LEAVE_WAIT_MONTHS} months of service"})
+    rows.append({"code": "CASUAL", "rule": "casual_with_annual", "value": "manager approval", "unit": "",
+                 "text": "Casual leave combined with annual leave needs the reporting manager's approval"})
+    for r in rows:
+        r["doc_id"], r["section"] = RULE_SOURCES[(r["code"], r["rule"])]
+        r["rule_id"] = f"enforced:{r['code']}:{r['rule']}"
+    return rows
+
 
 @dataclass(frozen=True)
 class LeaveRecord:

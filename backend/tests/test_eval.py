@@ -23,6 +23,9 @@ def test_results_match_modes():
     assert results_match([["Engineering"]], [["Engineering", 34], ["Support", 32]], "first_row")
     assert results_match([[1], [2], [3]], [[1], [2]], "subset")
     assert not results_match([[1]], [[1], [2]], "subset")
+    gold = [["Amit"], ["Bhavna"]]
+    assert results_match(gold, [["Amit", "2026-02-01"], ["Amit", "2026-03-01"], ["Bhavna", "2026-04-01"]], "same_set")
+    assert not results_match(gold, [["Amit", "x"]], "same_set")
 
 
 def test_percentile():

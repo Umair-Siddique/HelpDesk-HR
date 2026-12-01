@@ -295,7 +295,7 @@ export interface IngestReport {
 // HR Assistant (Phase 3)
 // ---------------------------------------------------------------------------
 
-export type ChatRoute = "policy" | "data" | "both" | "action" | "smalltalk" | "off_topic";
+export type ChatRoute = "policy" | "data" | "both" | "action" | "agent" | "graph" | "smalltalk" | "off_topic";
 
 export interface ChatThread {
   thread_id: string;
@@ -353,7 +353,40 @@ export interface ChatPayload {
   citations?: Citation[];
   policy?: { found: boolean; grounded: boolean | null; attempts: number };
   data?: DataResult;
+  graph?: GraphResult;
+  agent?: { steps: AgentStep[] };
   action?: ChatAction;
+}
+
+export interface GraphResult extends Omit<DataResult, "sql"> {
+  cypher: string | null;
+}
+
+export interface AgentStep {
+  tool: string;
+  args: Record<string, unknown>;
+  result: string;
+}
+
+export interface GraphStatus {
+  enabled: boolean;
+  fresh?: boolean;
+  error?: string;
+  nodes?: Record<string, number>;
+  relationships?: Record<string, number>;
+  built_at?: string | null;
+}
+
+export interface GraphNode {
+  id: string;
+  label: string;
+  caption: string;
+  props: Record<string, unknown>;
+}
+
+export interface GraphView {
+  nodes: GraphNode[];
+  links: { source: string; target: string; type: string }[];
 }
 
 export interface ChatMessage {
@@ -380,6 +413,7 @@ export interface StatusEvent {
 export interface AssistantStatus {
   llm_configured: boolean;
   llm_model: string;
+  step_models: Record<string, string>;
   reasoning_effort: string | null;
   embedding_model: string | null;
   sql_scoping: string;

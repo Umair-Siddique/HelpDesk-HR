@@ -5,6 +5,7 @@ import {
   Building2,
   CalendarDays,
   LayoutDashboard,
+  Network,
   Receipt,
   Shuffle,
   Users,
@@ -20,6 +21,7 @@ const NAV = [
   { to: "/expenses", label: "Expenses", icon: Receipt },
   { to: "/org", label: "Org Setup", icon: Building2 },
   { to: "/knowledge", label: "Knowledge Base", icon: BookOpen },
+  { to: "/graph", label: "Knowledge Graph", icon: Network },
   { to: "/assistant", label: "HR Assistant", icon: Bot, badge: "AI" },
 ];
 

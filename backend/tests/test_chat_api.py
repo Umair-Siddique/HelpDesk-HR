@@ -15,7 +15,7 @@ from app.db.models import ExpenseClaim
 from app.main import app
 from app.rag.agent import Answer, Grade, Groundedness, build_rag_graph
 from app.rag.retriever import HybridRetriever
-from tests.fakes import ScriptedLLM
+from tests.fakes import FakeToolModel, ScriptedLLM, StepModels, tool_call
 
 ME, OTHER = 20, 21
 
@@ -31,10 +31,11 @@ def install(client, db_factory, settings, index):
     index.ingest()
     retriever = HybridRetriever(index, settings)
 
-    def _install(script: dict) -> ScriptedLLM:
+    def _install(script: dict, agent_messages=None) -> ScriptedLLM:
         llm = ScriptedLLM(script)
         saver = InMemorySaver()
-        graph = build_assistant_graph(llm, build_rag_graph(llm, retriever, settings), settings,
+        models = StepModels(llm, agent=FakeToolModel(messages=iter(agent_messages))) if agent_messages else llm
+        graph = build_assistant_graph(models, build_rag_graph(llm, retriever, settings), settings,
                                       session_factory=db_factory, checkpointer=saver,
                                       sql_db_path=Path("unused.db"))
         runtime = AssistantRuntime(graph=graph, session_factory=db_factory, settings=settings)
@@ -150,3 +151,21 @@ def test_feedback_feeds_analytics(client, install):
                        json={"employee_id": OTHER, "rating": -1}).status_code == 404
     stats = client.get("/api/chat/stats").json()
     assert stats["answers"] == 1 and stats["by_route"] == {"smalltalk": 1} and stats["helpful_rate"] == 1.0
+
+
+def test_agent_approval_over_http(client, install, db_factory):
+    from langchain_core.messages import AIMessage
+
+    install({RouteDecision: [RouteDecision(route="agent", standalone_question="Claim my cab", search_queries=[])]},
+            agent_messages=[tool_call("submit_expense_claim", "c1", category="travel", amount=900,
+                                      description="Cab to client"),
+                            AIMessage(content="Your claim is submitted.")])
+    thread_id = new_thread(client)
+    card = sse(send(client, thread_id, "check and claim my 900 cab fare"))[-2][1]
+    assert card["route"] == "agent" and card["payload"]["action"]["status"] == "awaiting_approval"
+    events = sse(client.post(f"/api/chat/threads/{thread_id}/resume",
+                             json={"employee_id": ME, "message_id": card["message_id"], "approved": True}))
+    result = events[-2][1]
+    assert result["content"] == "Your claim is submitted."
+    assert result["payload"]["action"]["status"] == "done"
+    assert [s["tool"] for s in result["payload"]["agent"]["steps"]] == ["submit_expense_claim"]

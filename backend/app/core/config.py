@@ -34,8 +34,8 @@ class Settings(BaseSettings):
     langsmith_project: str = "hr-helpdesk"
 
     # ---- LLM ----
-    # Smallest/cheapest model by default. Every LLM step uses structured output,
-    # so a nano model is enough; switch to gpt-5.4-mini for harder questions.
+    # Smallest/cheapest model for most steps. Every LLM step uses structured output, so nano is
+    # enough there; the two steps where nano measurably fails use mini (see llm_step_models).
     llm_model: str = "gpt-5.4-nano"
     # None = provider default (GPT-5 family models only accept the default).
     llm_temperature: float | None = None
@@ -43,15 +43,28 @@ class Settings(BaseSettings):
     # latency) down. Set LLM_REASONING_EFFORT= (empty) for non-reasoning models.
     llm_reasoning_effort: str | None = "low"
     llm_max_output_tokens: int = 2000  # hard cap per call, includes reasoning tokens
-    # Optional prices in USD per 1M tokens, used only to report cost per question.
-    llm_input_price_per_1m: float | None = None
-    llm_output_price_per_1m: float | None = None
+    # Per-step model overrides. Steps without an entry use llm_model; step names: app/rag/llm.py STEPS.
+    # Default from the model comparison (eval/results/model_comparison.md): on 50 cases, nano
+    # everywhere passed 44 (5 of 6 failures were routing), mini everywhere 50 at 3.3x the cost,
+    # and mini only for the router and the Cypher writer 50 at about half of mini's cost.
+    # LLM_STEP_MODELS= (empty) uses llm_model for every step.
+    llm_step_models: dict[str, str] = {"route": "gpt-5.4-mini", "cypher": "gpt-5.4-mini"}
+    # USD per 1M tokens: (input, cached input, output). OpenAI list prices, checked 2026-12-01.
+    # Used to report cost per answer and in the model comparison; override with LLM_PRICES.
+    llm_prices: dict[str, tuple[float, float, float]] = {
+        "gpt-5.4-nano": (0.20, 0.02, 1.25),
+        "gpt-5.4-mini": (0.75, 0.075, 4.50),
+    }
 
-    @field_validator("llm_reasoning_effort", "llm_temperature", "llm_input_price_per_1m",
-                     "llm_output_price_per_1m", mode="before")
+    @field_validator("llm_reasoning_effort", "llm_temperature", mode="before")
     @classmethod
     def _empty_is_none(cls, value):
         return None if value == "" else value
+
+    @field_validator("llm_step_models", mode="before")
+    @classmethod
+    def _empty_is_no_overrides(cls, value):
+        return {} if value in ("", None) else value
 
     # ---- RAG ----
     policies_dir: Path = DATA_DIR / "policies"
@@ -84,6 +97,20 @@ class Settings(BaseSettings):
     sql_max_rows: int = 200  # rows returned to the UI
     sql_rows_for_llm: int = 30  # rows the LLM sees when writing the answer
     sql_timeout_seconds: float = 5.0
+    agent_max_steps: int = 16  # tool-calling agent: max model + tool steps per request
+
+    # ---- Knowledge graph (Neo4j). Unset NEO4J_URI = graph route disabled. ----
+    neo4j_uri: str | None = None
+    neo4j_user: str = "neo4j"
+    neo4j_password: str | None = None
+    neo4j_database: str = "neo4j"
+    graph_max_rows: int = 200
+    graph_timeout_seconds: float = 5.0
+
+    @field_validator("neo4j_uri", "neo4j_password", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value):
+        return None if value == "" else value
 
     @property
     def sqlite_path(self) -> Path:

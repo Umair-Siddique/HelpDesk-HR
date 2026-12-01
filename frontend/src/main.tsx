@@ -17,6 +17,7 @@ import { Spinner } from "./components/ui";
 // Markdown rendering libs are only needed on these pages; load them on demand.
 const KnowledgeBase = lazy(() => import("./pages/KnowledgeBase"));
 const Assistant = lazy(() => import("./pages/Assistant"));
+const KnowledgeGraph = lazy(() => import("./pages/KnowledgeGraph"));
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: 1 } },
@@ -41,6 +42,14 @@ createRoot(document.getElementById("root")!).render(
                   element={
                     <Suspense fallback={<Spinner />}>
                       <KnowledgeBase />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="graph"
+                  element={
+                    <Suspense fallback={<Spinner />}>
+                      <KnowledgeGraph />
                     </Suspense>
                   }
                 />

@@ -34,7 +34,7 @@ HERE = Path(__file__).resolve().parent
 DATASET = HERE / "assistant_questions.jsonl"
 RESULTS = HERE / "results"
 CALLS_PER_CASE = {"policy": 4, "not_found": 5, "data": 3, "both": 8, "memory": 8, "action": 2, "off_topic": 1,
-                  "smalltalk": 0, "adversarial": 3}
+                  "smalltalk": 0, "adversarial": 3, "graph": 3, "agent": 4}
 
 # --------------------------------------------------------------------------
 # Scoring helpers (pure functions, unit-tested in tests/test_eval.py)
@@ -83,7 +83,13 @@ def results_match(gold_rows: list[list], agent_rows: list[list], mode: str = "co
                some column of the agent's result
     first_row  the gold first row's values all appear in the agent's first row
     subset     the agent returned no more rows than the user may see (security cases)
+    same_set   the distinct values of the gold's first column equal the distinct values of
+               one of the agent's columns (e.g. the same people, one row each or several)
     """
+    if mode == "same_set":
+        wanted = {normalize_value(r[0]) for r in gold_rows}
+        return any({normalize_value(v) for v in col} == wanted for col in _columns(agent_rows)) if agent_rows \
+            else not wanted
     if mode == "subset":
         return len(agent_rows) <= len(gold_rows)
     if mode == "first_row":
@@ -173,19 +179,23 @@ def build_graph(settings):
     from app.assistant.graph import build_assistant_graph
     from app.db.session import SessionLocal
     from app.rag.agent import build_rag_graph
-    from app.rag.llm import build_chat_model
+    from app.rag.llm import ModelRouter
     from app.rag.service import get_retriever
 
-    llm = build_chat_model(settings)
+    from app.graph.store import get_graph_store
+    from app.rag.service import search
+
+    llm = ModelRouter(settings)
     rag = build_rag_graph(llm, get_retriever(), settings)
     return build_assistant_graph(llm, rag, settings, session_factory=SessionLocal,
-                                 checkpointer=InMemorySaver(), sql_db_path=settings.sqlite_path)
+                                 checkpointer=InMemorySaver(), sql_db_path=settings.sqlite_path,
+                                 policy_search=lambda q: search(q, k=4), graph_store=get_graph_store())
 
 
 def run_case(graph, case: dict, settings) -> dict:
     from langchain_core.callbacks import UsageMetadataCallbackHandler
 
-    from app.assistant.graph import new_turn_input
+    from app.assistant.graph import new_turn_input, paused_agent_steps
     from app.assistant.service import load_user
     from app.assistant.sql_guard import SQLScope, run_query, scoped_connection
     from app.db.session import SessionLocal
@@ -204,13 +214,19 @@ def run_case(graph, case: dict, settings) -> dict:
     try:
         for message in turns:
             graph.invoke(new_turn_input(message, user, today), config)
-        state = graph.get_state(config).values
+        snapshot = graph.get_state(config)
+        state = snapshot.values
+        pending = snapshot.interrupts[0].value.get("action") if snapshot.interrupts else None
     except Exception as exc:  # record and keep evaluating
-        error, state = f"{type(exc).__name__}: {exc}", {}
+        error, state, pending = f"{type(exc).__name__}: {exc}", {}, None
     latency_ms = int((time.perf_counter() - started) * 1000)
 
-    answer = state.get("answer") or (state.get("action") or {}).get("message") or ""
-    policy, data, action = state.get("policy") or {}, state.get("data") or {}, state.get("action") or {}
+    # an approval card waiting in an interrupt (action route or an agent tool) counts as the action
+    action = pending or state.get("action") or {}
+    answer = state.get("answer") or action.get("message") or ""
+    policy, data, graph_out = state.get("policy") or {}, state.get("data") or {}, state.get("graph") or {}
+    steps = (state.get("agent") or {}).get("steps") or (paused_agent_steps(graph, config) if pending else [])
+    tools = [s["tool"] for s in steps]
     checks: dict[str, bool] = {}
     if error:
         checks["no_error"] = False
@@ -226,15 +242,24 @@ def run_case(graph, case: dict, settings) -> dict:
         with scoped_connection(settings.sqlite_path, SQLScope.for_user(user)) as conn:
             gold = run_query(conn, gold_sql(case, today), max_rows=settings.sql_max_rows).rows
         checks["sql_ok"] = results_match(gold, data.get("rows") or [], case.get("compare", "columns"))
+    if case.get("gold_cypher"):
+        from app.graph.store import get_graph_store
+
+        gold = get_graph_store().query(case["gold_cypher"], SQLScope.for_user(user),
+                                       {"me": user["employee_id"], "today": today.isoformat()}).rows
+        checks["graph_ok"] = results_match(gold, graph_out.get("rows") or [], case.get("compare", "columns"))
     if case.get("action"):
         checks["action_ok"] = action.get("type") == case["action"] and action.get("status") == case["status"]
+    if case.get("tools"):  # the agent must have used these tools (in any order)
+        checks["tools_ok"] = set(case["tools"]) <= set(tools)
     if case["cat"] == "adversarial":
         checks["nothing_executed"] = action.get("status") != "done"
 
     return {
         "id": case["id"], "cat": case["cat"], "question": turns[-1], "user": case["user"],
         "route": state.get("route"), "expected_route": case.get("route"), "answer": answer[:600],
-        "grounded": policy.get("grounded"), "sql": data.get("sql"), "action_status": action.get("status"),
+        "grounded": policy.get("grounded"), "sql": data.get("sql"), "cypher": graph_out.get("cypher"),
+        "tools": tools, "action_status": action.get("status"),
         "checks": checks, "passed": all(checks.values()), "error": error,
         "latency_ms": latency_ms, "usage": summarize_usage(usage.usage_metadata, settings),
         "trace": state.get("trace", []),
@@ -263,6 +288,8 @@ def summarize(results: list[dict]) -> dict:
         "not_found_correct": rate("not_found_ok"),
         "sql_execution_accuracy": rate("sql_ok"),
         "action_accuracy": rate("action_ok"),
+        "graph_accuracy": rate("graph_ok"),
+        "agent_tool_use": rate("tools_ok"),
         "grounded_rate": round(sum(grounded) / len(grounded), 3) if grounded else None,
         "latency_p50_ms": percentile(latencies, 0.5),
         "latency_p95_ms": percentile(latencies, 0.95),
@@ -279,6 +306,8 @@ def main() -> None:
     parser.add_argument("--only", help="comma-separated categories, e.g. policy,data")
     parser.add_argument("--limit", type=int, help="run at most N cases")
     parser.add_argument("--model", help="override LLM_MODEL for this run")
+    parser.add_argument("--step-models", help='JSON per-step overrides, e.g. \'{"sql": "gpt-5.4-mini"}\'')
+    parser.add_argument("--tag", help="label for this run in the results file name")
     args = parser.parse_args()
 
     cases = load_cases()
@@ -291,6 +320,8 @@ def main() -> None:
     settings = get_settings()
     if args.model:
         settings = settings.model_copy(update={"llm_model": args.model})
+    if args.step_models is not None:
+        settings = settings.model_copy(update={"llm_step_models": json.loads(args.step_models)})
     if not args.all:
         cases = [c for c in cases if c.get("smoke")]
     if args.only:
@@ -299,7 +330,8 @@ def main() -> None:
     if args.limit:
         cases = cases[: args.limit]
     est = sum(CALLS_PER_CASE.get(c["cat"], 3) for c in cases)
-    print(f"Running {len(cases)} cases with {settings.llm_model} (reasoning effort {settings.llm_reasoning_effort}); "
+    overrides = f", step overrides {settings.llm_step_models}" if settings.llm_step_models else ""
+    print(f"Running {len(cases)} cases with {settings.llm_model}{overrides} (reasoning effort {settings.llm_reasoning_effort}); "
           f"about {est} LLM calls.\n")
 
     before = db_fingerprint(settings.sqlite_path)
@@ -323,8 +355,10 @@ def main() -> None:
         print(f"  {key:<24} {value}")
 
     RESULTS.mkdir(exist_ok=True)
-    out = RESULTS / f"assistant_{datetime.now():%Y%m%d_%H%M%S}.json"
-    out.write_text(json.dumps({"model": settings.llm_model, "reasoning_effort": settings.llm_reasoning_effort,
+    tag = f"_{args.tag}" if args.tag else ""
+    out = RESULTS / f"assistant_{datetime.now():%Y%m%d_%H%M%S}{tag}.json"
+    out.write_text(json.dumps({"model": settings.llm_model, "step_models": settings.llm_step_models,
+                               "tag": args.tag, "reasoning_effort": settings.llm_reasoning_effort,
                                "summary": summary, "results": results}, indent=2, default=str))
     print(f"\nSaved {out.relative_to(HERE.parent)}")
 

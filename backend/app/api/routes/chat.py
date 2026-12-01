@@ -45,7 +45,11 @@ def assistant_status():
         embedding = get_index().model_label
     except Exception:
         pass
+    from app.rag.llm import STEPS
+
+    step_models = {step: settings.llm_step_models.get(step, settings.llm_model) for step in STEPS}
     return {"llm_configured": bool(settings.openai_api_key), "llm_model": settings.llm_model,
+            "step_models": step_models,
             "reasoning_effort": settings.llm_reasoning_effort, "embedding_model": embedding}
 
 

@@ -56,6 +56,7 @@ class FeedbackIn(BaseModel):
 class AssistantStatus(BaseModel):
     llm_configured: bool
     llm_model: str
+    step_models: dict[str, str] = {}
     reasoning_effort: str | None
     embedding_model: str | None
     sql_scoping: str = "row-level (employee: own records, manager: own + direct reports, HR: all)"

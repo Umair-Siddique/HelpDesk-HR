@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 import openai
 from dotenv import load_dotenv
 
-from app.api.routes import chat, hr, policy, workforce
+from app.api.routes import chat, graph, hr, policy, workforce
 from app.core.config import BACKEND_DIR, PROJECT_ROOT, get_settings
 from app.core.errors import DomainError
 from app.db.models import Base
@@ -61,3 +61,4 @@ app.include_router(workforce.router, prefix="/api")
 app.include_router(hr.router, prefix="/api")
 app.include_router(policy.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
+app.include_router(graph.router, prefix="/api")

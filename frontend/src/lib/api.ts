@@ -4,6 +4,8 @@ import type {
   ChatMessage,
   ChatStats,
   ChatThread,
+  GraphStatus,
+  GraphView,
   IndexStatus,
   IngestReport,
   PolicyDocument,
@@ -168,6 +170,10 @@ export const api = {
     request<void>(withParams(`/chat/threads/${threadId}`, { employee_id: employeeId }), { method: "DELETE" }),
   chatMessages: (threadId: string, employeeId: number) =>
     request<ChatMessage[]>(withParams(`/chat/threads/${threadId}/messages`, { employee_id: employeeId })),
+  graphStatus: () => request<GraphStatus>("/graph/status"),
+  graphRebuild: () => post<{ rebuilt: boolean; nodes: Record<string, number> }>("/graph/rebuild", {}),
+  graphExplore: (params: { viewer_id: number; employee_id?: number; doc_id?: string }) =>
+    request<GraphView>(withParams("/graph/explore", params)),
   chatFeedback: (messageId: number, body: { employee_id: number; rating: 1 | -1 | null }) =>
     post<ChatMessage>(`/chat/messages/${messageId}/feedback`, body),
 };

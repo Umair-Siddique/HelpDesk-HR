@@ -15,12 +15,13 @@ import {
   ThumbsDown,
   ThumbsUp,
   Trash2,
+  Wrench,
   X,
 } from "lucide-react";
 import { api, streamSSE } from "../lib/api";
 import { useCurrentUser } from "../lib/currentUser";
 import { titleCase } from "../lib/format";
-import type { AccessRole, ChatAction, ChatMessage, ChatRoute, DataResult, StatusEvent, TraceStep } from "../lib/types";
+import type { AccessRole, AgentStep, ChatAction, ChatMessage, ChatRoute, DataResult, StatusEvent, TraceStep } from "../lib/types";
 import { AnswerMarkdown, CitationCard, TraceView } from "../components/answer";
 import { Badge, Button, ErrorBanner, cn, type BadgeTone } from "../components/ui";
 
@@ -28,24 +29,36 @@ import { Badge, Button, ErrorBanner, cn, type BadgeTone } from "../components/ui
 // Constants
 // ---------------------------------------------------------------------------
 
+/** "gpt-5.4-nano + gpt-5.4-mini for route, cypher": the default model plus any per-step overrides. */
+function modelSummary(defaultModel: string, stepModels: Record<string, string> = {}): string {
+  const others = new Map<string, string[]>();
+  for (const [step, model] of Object.entries(stepModels)) {
+    if (model !== defaultModel) others.set(model, [...(others.get(model) ?? []), step]);
+  }
+  return [defaultModel, ...[...others].map(([model, steps]) => `${model} for ${steps.join(", ")}`)].join(" + ");
+}
+
 const SUGGESTIONS: Record<AccessRole, string[]> = {
   employee: [
     "How many annual leave days do I have left?",
     "Can I carry forward my remaining annual leave?",
     "What is the hotel limit for a Tier 1 city?",
     "Apply for casual leave next Friday",
-    "Submit a travel claim of 1200 for a cab to the client office today",
+    "If I have more than 5 annual leave days left, apply for leave on the next two working days after Christmas",
+    "Which rules apply to the shift I work, and which policy defines them?",
   ],
   manager: [
     "Which of my team members have pending leave requests?",
     "How many people in my team are on the Night shift?",
-    "What is the notice period for managers?",
+    "Has anyone in my team broken a leave rule, and which policy section says so?",
+    "Which rules apply to my team members on the Night shift?",
     "Show pending leave requests waiting for my approval",
   ],
   hr: [
     "How many employees are in each stream right now?",
     "Total expense claims pending approval, by category",
     "Which department took the most sick leave this year?",
+    "Which policies are related to the Leave Policy, and which older policy did it replace?",
     "What is the timeline to file a POSH complaint?",
   ],
 };
@@ -55,6 +68,19 @@ const ROUTE_BADGE: Partial<Record<ChatRoute, { label: string; tone: BadgeTone }>
   data: { label: "HR data", tone: "blue" },
   both: { label: "Policy + HR data", tone: "violet" },
   action: { label: "Action", tone: "amber" },
+  agent: { label: "Agent", tone: "blue" },
+  graph: { label: "Knowledge graph", tone: "green" },
+};
+
+const TOOL_NAMES: Record<string, string> = {
+  get_my_leave_balance: "Checked leave balance",
+  list_my_leave_requests: "Looked up leave requests",
+  list_public_holidays: "Checked the holiday calendar",
+  check_leave_request: "Checked the request against the leave policy",
+  search_hr_policies: "Searched HR policies",
+  apply_for_leave: "Prepared a leave request",
+  cancel_leave_request: "Prepared a cancellation",
+  submit_expense_claim: "Prepared an expense claim",
 };
 
 const ACTION_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
@@ -128,7 +154,7 @@ function ThreadList({
   );
 }
 
-function DataTable({ data }: { data: DataResult }) {
+function DataTable({ data, query, language }: { data: Omit<DataResult, "sql">; query: string | null; language: "SQL" | "Cypher" }) {
   const [showSql, setShowSql] = useState(false);
   const numeric = data.columns.map((_, i) => data.rows.length > 0 && data.rows.every((r) => r[i] === null || typeof r[i] === "number"));
   return (
@@ -165,15 +191,15 @@ function DataTable({ data }: { data: DataResult }) {
           {data.truncated && " (first rows only)"}
           {data.attempts > 1 && ` · fixed after ${data.attempts} attempts`}
         </span>
-        {data.sql && (
+        {query && (
           <button onClick={() => setShowSql((s) => !s)} className="inline-flex items-center gap-1 font-medium hover:text-slate-800">
-            <Code2 className="h-3.5 w-3.5" /> {showSql ? "Hide SQL" : "Show SQL"}
+            <Code2 className="h-3.5 w-3.5" /> {showSql ? `Hide ${language}` : `Show ${language}`}
           </button>
         )}
       </div>
-      {showSql && data.sql && (
+      {showSql && query && (
         <div className="border-t border-slate-100 bg-slate-900 px-3 py-2">
-          <pre className="overflow-x-auto whitespace-pre-wrap text-xs text-slate-100">{data.sql}</pre>
+          <pre className="overflow-x-auto whitespace-pre-wrap text-xs text-slate-100">{query}</pre>
           {data.explanation && <p className="mt-1.5 text-xs text-slate-400">{data.explanation}</p>}
           <p className="mt-1 flex items-center gap-1 text-[11px] text-emerald-400">
             <ShieldCheck className="h-3 w-3" /> Ran read-only, limited to the records you are allowed to see
@@ -234,6 +260,38 @@ function ActionCard({
   );
 }
 
+function AgentSteps({ steps }: { steps: AgentStep[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-3 rounded-lg border border-slate-200 text-xs">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center justify-between px-3 py-2 font-medium text-slate-600 hover:text-slate-900"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <Wrench className="h-3.5 w-3.5" /> The agent used {steps.length} tool{steps.length === 1 ? "" : "s"}
+        </span>
+        <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
+      </button>
+      {open && (
+        <ol className="space-y-2 border-t border-slate-100 px-3 py-2">
+          {steps.map((st, i) => (
+            <li key={i}>
+              <div className="font-medium text-slate-800">
+                {i + 1}. {TOOL_NAMES[st.tool] ?? st.tool}{" "}
+                <code className="rounded bg-slate-100 px-1 font-normal text-slate-600">
+                  {st.tool}({Object.entries(st.args).filter(([, v]) => v != null).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ")})
+                </code>
+              </div>
+              {st.result && <p className="mt-0.5 whitespace-pre-wrap text-slate-500">{st.result}</p>}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 function TraceDetails({ message }: { message: ChatMessage }) {
   const p = message.payload;
   if (!p) return null;
@@ -269,6 +327,26 @@ function TraceDetails({ message }: { message: ChatMessage }) {
               </li>
             ))}
           </ul>
+        </li>,
+      );
+    else if (step === "graph")
+      lines.push(
+        <li key={i}>
+          <b>Knowledge graph</b> ({String(t.scope ?? "")} scope)
+          <ul className="mt-1 space-y-1 pl-3">
+            {((t.attempts as { attempt: number; cypher: string | null; error?: string; rows?: number }[]) ?? []).map((a) => (
+              <li key={a.attempt}>
+                #{a.attempt}: <code className="rounded bg-slate-100 px-1">{a.cypher ?? "no query"}</code>{" "}
+                {a.error ? <span className="text-red-600">→ {a.error}</span> : a.rows !== undefined && `→ ${a.rows} rows`}
+              </li>
+            ))}
+          </ul>
+        </li>,
+      );
+    else if (step === "agent")
+      lines.push(
+        <li key={i}>
+          <b>Agent</b> → {((t.tools as string[]) ?? []).join(" → ") || "no tools"}
         </li>,
       );
     else if (step === "action") lines.push(<li key={i}><b>Action</b> → {String(t.status)}</li>);
@@ -337,7 +415,11 @@ function AssistantMessage({
         )}
         <div className="rounded-xl rounded-tl-sm border border-slate-200 bg-white px-4 py-3 shadow-sm">
           <AnswerMarkdown text={message.content} onCite={cite} />
-          {p?.data && (p.data.rows.length > 0 || p.data.sql) && <DataTable data={p.data} />}
+          {p?.agent && p.agent.steps.length > 0 && <AgentSteps steps={p.agent.steps} />}
+          {p?.data && (p.data.rows.length > 0 || p.data.sql) && <DataTable data={p.data} query={p.data.sql} language="SQL" />}
+          {p?.graph && (p.graph.rows.length > 0 || p.graph.cypher) && (
+            <DataTable data={p.graph} query={p.graph.cypher} language="Cypher" />
+          )}
           {p?.action && (
             <ActionCard action={p.action} canDecide={isLastAction} busy={busy} onDecide={onDecide} />
           )}
@@ -449,6 +531,17 @@ export default function Assistant() {
   const selected = params.get("t");
   const [live, setLive] = useState<LiveTurn | null>(null);
   const [draft, setDraft] = useState("");
+  // Links from other pages can prefill a question: /assistant?ask=...
+  useEffect(() => {
+    const ask = params.get("ask");
+    if (ask) {
+      setDraft(ask);
+      setParams((p) => {
+        p.delete("ask");
+        return p;
+      }, { replace: true });
+    }
+  }, [params, setParams]);
   const lastSent = useRef<string>("");
   const bottom = useRef<HTMLDivElement>(null);
   const prevUser = useRef(userId);
@@ -588,8 +681,13 @@ export default function Assistant() {
           </div>
           <div className="flex items-center gap-2">
             {status.data && (
-              <span className="hidden text-xs text-slate-400 sm:inline">
-                {status.data.llm_model}
+              <span
+                className="hidden text-xs text-slate-400 sm:inline"
+                title={Object.entries(status.data.step_models ?? {})
+                  .map(([step, model]) => `${step}: ${model}`)
+                  .join("\n")}
+              >
+                {modelSummary(status.data.llm_model, status.data.step_models)}
                 {status.data.reasoning_effort && ` · ${status.data.reasoning_effort} effort`}
               </span>
             )}

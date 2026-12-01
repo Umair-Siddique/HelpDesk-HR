@@ -19,11 +19,11 @@ In Phase 3 this compiled graph becomes the "policy" node of the main router grap
 import operator
 from typing import Annotated, TypedDict
 
-from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
 from app.core.config import Settings
+from app.rag.llm import for_step
 from app.rag.retriever import HybridRetriever, RetrievedChunk
 
 NOT_FOUND_ANSWER = (
@@ -159,11 +159,12 @@ def _history_text(history: list[dict], limit: int = 6) -> str:
     return "\n".join(f"{h['role']}: {h['content'][:500]}" for h in history[-limit:])
 
 
-def build_rag_graph(llm: BaseChatModel, retriever: HybridRetriever, settings: Settings):
-    planner = llm.with_structured_output(QueryPlan)
-    grader = llm.with_structured_output(Grade)
-    writer = llm.with_structured_output(Answer)
-    verifier = llm.with_structured_output(Groundedness)
+def build_rag_graph(llm, retriever: HybridRetriever, settings: Settings):
+    """`llm`: one chat model for every step, or a ModelRouter (model per step)."""
+    planner = for_step(llm, "plan").with_structured_output(QueryPlan)
+    grader = for_step(llm, "grade").with_structured_output(Grade)
+    writer = for_step(llm, "generate").with_structured_output(Answer)
+    verifier = for_step(llm, "verify").with_structured_output(Groundedness)
 
     def plan(state: RAGState) -> dict:
         attempts = state.get("attempts", 0)

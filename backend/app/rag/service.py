@@ -11,7 +11,7 @@ from app.core.errors import NotFoundError
 from app.rag.agent import build_citations, build_rag_graph
 from app.rag.documents import load_policy_documents
 from app.rag.index import IngestReport, PolicyIndex
-from app.rag.llm import build_chat_model
+from app.rag.llm import ModelRouter
 from app.rag.retriever import HybridRetriever, Reranker
 
 log = logging.getLogger(__name__)
@@ -45,9 +45,19 @@ def get_retriever() -> HybridRetriever:
 
 
 @thread_safe_singleton
+def get_models() -> ModelRouter:
+    settings = get_settings()
+    if not settings.openai_api_key:
+        from app.rag.llm import LLMNotConfiguredError
+
+        raise LLMNotConfiguredError("OPENAI_API_KEY is not set. Add it to .env and restart the backend.")
+    return ModelRouter(settings)
+
+
+@thread_safe_singleton
 def get_rag_graph():
     settings = get_settings()
-    return build_rag_graph(build_chat_model(settings), get_retriever(), settings)
+    return build_rag_graph(get_models(), get_retriever(), settings)
 
 
 def reindex(force: bool = False) -> IngestReport:
@@ -114,6 +124,7 @@ def status() -> dict:
         "embedding_model": index.model_label,
         "reranker": reranker.model_name if reranker else None,
         "llm_model": settings.llm_model,
+        "llm_step_models": settings.llm_step_models,
         "llm_configured": bool(settings.openai_api_key),
         "last_ingested_at": manifest.get("last_ingested_at"),
     }

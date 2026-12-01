@@ -26,14 +26,15 @@ from langgraph.types import Command
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
-from app.assistant.graph import build_assistant_graph, new_turn_input
+from app.assistant.graph import build_assistant_graph, new_turn_input, paused_agent_steps
 from app.core.concurrency import thread_safe_singleton
 from app.core.config import Settings, get_settings
 from app.core.errors import ConflictError, NotFoundError
 from app.db.models import ChatMessage, ChatThread, Employee
 from app.db.session import SessionLocal
+from app.graph.store import get_graph_store
 from app.rag import service as rag_service
-from app.rag.llm import build_chat_model, describe_llm_error, summarize_usage
+from app.rag.llm import describe_llm_error, summarize_usage
 
 log = logging.getLogger(__name__)
 DEFAULT_TITLE = "New conversation"
@@ -67,8 +68,10 @@ def get_checkpointer():
 def get_runtime() -> AssistantRuntime:
     settings = get_settings()
     graph = build_assistant_graph(
-        build_chat_model(settings), rag_service.get_rag_graph(), settings,
+        rag_service.get_models(), rag_service.get_rag_graph(), settings,
         session_factory=SessionLocal, checkpointer=get_checkpointer(),
+        policy_search=lambda query: rag_service.search(query, k=4),
+        graph_store=get_graph_store(),
     )
     return AssistantRuntime(graph=graph, session_factory=SessionLocal, settings=settings)
 
@@ -297,12 +300,15 @@ def run_graph(runtime: AssistantRuntime, thread_id: str, graph_input: Any,
             emit("status", chunk)
     snapshot = runtime.graph.get_state(config)
     values = snapshot.values
-    awaiting = bool(snapshot.interrupts)
+    # A paused run (action route or an agent tool) carries its approval card in the interrupt.
+    pending = snapshot.interrupts[0].value.get("action") if snapshot.interrupts else None
     tokens = summarize_usage(usage.usage_metadata, runtime.settings)
     latency_ms = int((time.perf_counter() - started) * 1000)
 
-    payload = build_payload(values, tokens)
-    content = values["action"]["message"] if awaiting else (values.get("answer") or "")
+    payload = build_payload(values, tokens, pending)
+    if pending and values.get("route") == "agent":  # show the steps taken before the approval card
+        payload["agent"] = {"steps": paused_agent_steps(runtime.graph, config)}
+    content = pending["message"] if pending else (values.get("answer") or "")
     with runtime.session_factory() as db:
         message = ChatMessage(
             thread_id=thread_id, role="assistant", content=content, route=values.get("route"), payload=payload,
@@ -319,7 +325,7 @@ def run_graph(runtime: AssistantRuntime, thread_id: str, graph_input: Any,
     return out
 
 
-def build_payload(values: dict, tokens: dict) -> dict:
+def build_payload(values: dict, tokens: dict, pending_action: dict | None = None) -> dict:
     payload: dict = {
         "route": values.get("route"),
         "standalone_question": values.get("standalone_question"),
@@ -334,8 +340,15 @@ def build_payload(values: dict, tokens: dict) -> dict:
         d = values["data"]
         payload["data"] = {k: d.get(k) for k in ("sql", "explanation", "columns", "rows", "row_count",
                                                  "truncated", "error", "attempts")}
-    if values.get("action"):
-        payload["action"] = {k: values["action"].get(k) for k in PUBLIC_ACTION_KEYS}
+    if values.get("graph"):
+        g = values["graph"]
+        payload["graph"] = {k: g.get(k) for k in ("cypher", "explanation", "columns", "rows", "row_count",
+                                                  "truncated", "error", "attempts")}
+    if values.get("agent"):
+        payload["agent"] = {"steps": values["agent"]["steps"]}
+    action = pending_action or values.get("action")
+    if action:
+        payload["action"] = {k: action.get(k) for k in PUBLIC_ACTION_KEYS}
     return payload
 
 

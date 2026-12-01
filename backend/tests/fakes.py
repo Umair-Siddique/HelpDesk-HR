@@ -81,3 +81,28 @@ status: superseded
 ## 1. Entitlement
 Employees get 20 days of annual leave and 10 days of sick leave.
 """
+
+
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel  # noqa: E402
+from langchain_core.messages import AIMessage  # noqa: E402
+
+
+class FakeToolModel(GenericFakeChatModel):
+    """Tool-calling chat model for agent tests: replays scripted AIMessages (with tool_calls)."""
+
+    def bind_tools(self, tools, **_kwargs):
+        return self
+
+
+def tool_call(name: str, call_id: str = "c1", **args) -> AIMessage:
+    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": call_id}])
+
+
+class StepModels:
+    """Different fake per step, like ModelRouter: StepModels(default, agent=fake_tool_model)."""
+
+    def __init__(self, default, **per_step):
+        self.default, self.per_step = default, per_step
+
+    def __call__(self, step):
+        return self.per_step.get(step, self.default)

@@ -98,6 +98,7 @@ class IndexStatus(BaseModel):
     embedding_model: str
     reranker: str | None
     llm_model: str
+    llm_step_models: dict[str, str] = {}
     llm_configured: bool
     last_ingested_at: str | None
 

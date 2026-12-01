@@ -1,60 +1,90 @@
 # AI HR Helpdesk & Workforce Assistant
 
-An HR self-service platform for **ABC Corporation**: workforce allocation, leave
-management and expense claims, plus an AI assistant that
+An HR self-service platform for **ABC Corporation** (a sample 120-person company) with a GenAI
+assistant built on **LangGraph**. It answers policy questions with citations, answers questions
+about HR records in plain English, takes actions after the employee approves them, and answers
+relationship questions from a **Neo4j knowledge graph**.
 
-- answers **policy questions** from 19 HR/finance documents with citations (Agentic RAG),
-- answers **data questions** about the HR database in plain English (safe Text-to-SQL with row-level security),
-- **does things**: applies for leave, submits expense claims, cancels or approves requests, always after the employee clicks *Approve*,
-- remembers the conversation, streams its progress, and records latency, tokens and feedback for every answer.
+- **Agentic RAG** over 19 versioned HR and finance policies: hybrid search (vector + BM25),
+  cross-encoder re-ranking, self-grading with query rewrites, `[n]` citations and a fact-check
+  before the answer is shown.
+- **Safe Text-to-SQL**: read-only, checked by the database engine itself, with **row-level
+  security** (employees see their own records, managers their team's, HR everyone's).
+- **Knowledge graph (GraphRAG)**: employees, teams, leave records and policy rules linked in
+  Neo4j; the assistant writes Cypher for multi-hop questions such as *"has anyone in my team broken
+  a leave rule, and which policy section says so?"*. Rules were extracted from the policies by an
+  LLM, each one quoted word for word and checked.
+- **Tool-calling agent**: a LangChain `create_agent` with `@tool` functions for multi-step
+  requests (*"if I have more than 5 annual leave days left, apply for the 14th and 15th"*).
+- **Human in the loop**: anything that changes data shows an approval card and pauses the graph
+  (`interrupt()`); nothing is saved before *Approve*.
+- **Evaluated**: retrieval benchmark, 50-case end-to-end evaluation, RAGAS + a calibrated LLM
+  judge, and a model comparison that decided which step gets which model (50/50 cases at about
+  half the cost of using the bigger model everywhere).
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design and the reasons behind each choice.
+**Where it started:** a Streamlit chatbot with FAISS vector search over 2 short policy text files
+and an SQL agent behind a LangGraph router (kept in `legacy/`). That prototype's search had no
+sources, and its SQL agent could write to the database. This project rebuilds both properly
+(Agentic RAG over 19 versioned policies; read-only, row-scoped Text-to-SQL) and adds the knowledge
+graph, the agent, approvals, per-step models and the evaluation.
+
+This is a working proof of concept (see [Concurrency and scale](#concurrency-and-scale)).
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the design and the reasons behind each choice.
 
 ## Architecture
 
 ```
 frontend/  React 19 + TypeScript + Vite + Tailwind CSS + TanStack Query
    │  /api (Vite proxy in dev, nginx in Docker) · Server-Sent Events for the assistant
-backend/   FastAPI + SQLAlchemy 2 + Pydantic + LangGraph
+backend/   FastAPI + SQLAlchemy 2 + Pydantic + LangGraph + LangChain
    app/
-     api/routes/   HTTP layer (thin): workforce, hr, policy, chat
-     services/     business rules: leave policy, expense workflow, allocations
-     rag/          knowledge base: loaders, chunking, Chroma index, hybrid retriever, Agentic RAG graph
-     assistant/    main LangGraph graph: router, SQL agent + SQL guard, HR actions, chat service
-     schemas/      request/response models (Pydantic)
-     db/           ORM models, session, reproducible seed data
-     core/         settings (.env), domain errors
-   data/           policies/ (19 docs, MD + PDF); generated: hr_helpdesk.db, vectorstore/, checkpoints.db
-   eval/           retrieval eval (70 questions) + end-to-end assistant eval (45 cases)
-   tests/          75 pytest tests, no API key needed (fake embeddings, scripted LLM)
-legacy/    original Streamlit chatbot (v1/v2), kept as the baseline
+     api/routes/   HTTP layer (thin): workforce, hr, policy, chat, graph
+     services/     business rules: leave policy + leave_rules.py, expense workflow, allocations
+     rag/          knowledge base: loaders, chunking, Chroma index, hybrid retriever, Agentic RAG graph,
+                   model router (a model per step)
+     assistant/    main LangGraph graph: router, SQL agent + SQL guard, HR actions, tool-calling agent,
+                   chat service
+     graph/        knowledge graph: rule extraction, graph build, Cypher guard, scoped Neo4j store
+     db/ schemas/ core/
+   data/           policies/ (19 docs, MD + PDF), graph/policy_rules.json (extracted rules)
+   eval/           retrieval, end-to-end, RAGAS/judge evaluations and the model comparison
+   tests/          pytest, no API key needed (fake embeddings, scripted LLM, fake tool-calling model)
+legacy/    original Streamlit chatbot, kept as the baseline
 ```
 
-Each request goes **route → service → ORM**. Every business rule lives in `services/`
-(balance, 3-day advance notice, overlapping leave, sick-leave documents, expense status
-changes), and the UI and the AI assistant call the same functions, so they enforce the
-same rules. The Leave Policy limits live in `services/leave_rules.py` (consecutive-day
-limits, unpaid leave per year, annual leave after 3 months). They are checked on apply and
-approve, and listed by `GET /api/leave/violations`, the **Leave → Policy checks** tab and the
-`LeavePolicyViolation` table the SQL agent reads.
+Each request goes **route → service → ORM**. Every business rule lives in `services/`, and the
+UI, the assistant's actions and the agent's tools call the same functions, so they enforce the
+same rules. The Leave Policy limits live in `services/leave_rules.py`; they are checked on apply
+and approve, listed by `GET /api/leave/violations` and the **Leave → Policy checks** tab, and
+linked into the knowledge graph.
 
-### The assistant (Phase 3)
+### The assistant
 
 ```
-                      ┌─ policy ──► Agentic RAG (retrieve → grade → generate → verify) ─┐
-                      ├─ data ────► Text-to-SQL agent (scoped, read-only, self-correcting) ┤
- message ─► route ────┼─ both ────► policy ‖ data in parallel ───────────────────────────┼─► compose ─► reply
-  (1 LLM call;        ├─ action ──► prepare ─► ⏸ employee approves ─► execute ──────────┤
-   greetings: none)   └─ smalltalk / off-topic (fixed reply, no LLM) ──────────────────────┘
+                      ┌─ policy ──► Agentic RAG (retrieve → grade → generate → verify) ─────┐
+                      ├─ data ────► Text-to-SQL (read-only, row-level security, self-correcting)┤
+                      ├─ both ────► policy ‖ data in parallel ──────────────────────────────┤
+ message ─► route ────┼─ action ──► prepare ─► ⏸ employee approves ─► execute ────────────┼─► compose ─► reply
+  (1 LLM call;        ├─ agent ───► tool-calling agent (@tool); changes pause ⏸ for approval ┤
+   greetings: none)   ├─ graph ───► Text-to-Cypher on the Neo4j knowledge graph (scoped) ──────┤
+                      └─ smalltalk / off-topic (fixed reply, no LLM) ──────────────────────────┘
 ```
 
-- **Router**: one structured LLM call picks the route, rewrites follow-ups into a standalone question (memory), and writes the policy search queries, so the RAG graph skips its own planning call.
-- **Text-to-SQL safety**: an LLM-written query passes 5 layers: static checks, a read-only connection, the SQLite authorizer (only `SELECT` on HR tables), **row-level security** (employees see only their own leave/expense rows, managers see their direct reports, HR sees everything), and a timeout plus row cap. A failed query is sent back to the LLM with the error, for one retry.
-- **Human-in-the-loop**: actions are validated with the same service rules, shown as an approval card, and executed only after `interrupt()` is resumed with *Approve*. The acting employee always comes from the session, never from the model.
-- **Memory**: LangGraph's SQLite checkpointer keeps each conversation's messages and any paused approval, so both survive restarts. The UI's chat history, feedback and analytics live in `ChatThread` / `ChatMessage`.
-- **Cost controls**: default `gpt-5.4-nano` with low reasoning effort, an output cap, the router doubling as search planner, no LLM for greetings, off-topic or empty SQL results, and a 6-message history window. Every answer records its tokens and latency.
+- **Router**: one structured LLM call picks the route, rewrites follow-ups into a standalone
+  question (memory), splits mixed questions, and writes the policy search queries.
+- **Text-to-SQL safety**: static checks, a read-only connection, the SQLite authorizer, row-level
+  security through per-user views, and a timeout plus row cap. Errors go back to the LLM once.
+- **Knowledge graph**: read-only Cypher (static check + read transaction for HR); for employees
+  and managers the query runs in a transaction that hides other people's leave records and is
+  always rolled back. The graph rebuilds itself when the HR data, policies or rules change.
+- **Agent**: 8 `@tool` functions bound to the signed-in user through LangGraph's run context; the
+  3 that change data pause for approval; a step limit stops loops.
+- **Memory**: LangGraph's SQLite checkpointer keeps each conversation and any paused approval.
+- **Models**: each of the 12 AI steps can use its own model (`LLM_STEP_MODELS`). The default, chosen
+  from the comparison below, is `gpt-5.4-mini` for the router and the Cypher writer and
+  `gpt-5.4-nano` for the other 10 steps, with low reasoning effort and an output cap.
 
-### RAG pipeline (Phase 2)
+### RAG pipeline
 
 ```
  policies/*.md|*.pdf ──► load (front matter / PDF info: doc_id, version, effective date, status)
@@ -67,94 +97,99 @@ approve, and listed by `GET /api/leave/violations`, the **Leave → Policy check
           ──► verify (every claim supported? if not, regenerate once)
 ```
 
-Superseded policies stay in the index for audit, but retrieval filters to `status=active`.
-Embeddings are local `BAAI/bge-small-en-v1.5` (fastembed, free) or OpenAI `text-embedding-3-small`.
-The reranker is FlashRank `ms-marco-MiniLM-L-12-v2` (ONNX; no GPU or torch).
+## Evaluation
 
-## Evaluation (Phase 4)
+**Retrieval** (`python -m eval.retrieval_eval`, 70 labelled questions, no LLM):
 
-**Retrieval** (`python -m eval.retrieval_eval`, 70 labelled questions, local embeddings, no LLM):
+| Strategy | Misses (right section not in the top 3) | hit@1 | hit@3 | MRR@10 |
+|---|---|---|---|---|
+| Vector only (the original chatbot's approach) | 8 of 70 | 78.6% | 88.6% | 0.852 |
+| BM25 only | 16 of 70 | 61.4% | 77.1% | 0.696 |
+| Hybrid (RRF) | 10 of 70 | 72.9% | 85.7% | 0.801 |
+| Vector + rerank (no BM25) | 6 of 70 | 78.6% | 91.4% | 0.849 |
+| **Hybrid + rerank** | **4 of 70** | **78.6%** | **94.3%** | **0.860** |
 
-| Strategy | hit@1 | hit@3 | MRR@10 |
+Hybrid search with re-ranking **halves the retrieval misses** compared with plain vector search
+(8 → 4 of 70 questions). It is a small test set, so the gain is 4 questions.
+
+**End-to-end assistant** (`python -m eval.assistant_eval --all`): 50 labelled cases covering
+policy answers, "not in the policies", data questions, policy + data, memory, actions, the agent,
+the knowledge graph and prompt attacks. Scoring is exact: route, key facts, cited document,
+SQL and graph results compared with hand-written gold queries run under the same user's access,
+the agent's tool use, actions, and the database file unchanged afterwards.
+
+**Answer quality** (`python -m eval.judge_eval`): RAGAS faithfulness, answer relevancy, answer
+correctness, context precision and context recall, plus a 1-5 LLM-judge rubric, on 23 questions
+with hand-written reference answers. The judge (gpt-5.4-mini) is calibrated first: it must score
+the reference answers high and deliberately corrupted copies low.
+
+**Model choice** (`python -m eval.compare_models nano mini mixed`): the same 50 cases and 23
+quality questions, run with three model setups. Full table: [model_comparison.md](backend/eval/results/model_comparison.md).
+
+| | nano for every step | mini for every step | **mini for router + Cypher, nano for 10 steps (default)** |
 |---|---|---|---|
-| Vector only (legacy approach) | 78.6% | 88.6% | 0.852 |
-| BM25 only | 61.4% | 77.1% | 0.696 |
-| Hybrid (RRF) | 72.9% | 85.7% | 0.801 |
-| Vector + rerank (no BM25) | 78.6% | 91.4% | 0.849 |
-| **Hybrid + rerank** | **78.6%** | **94.3%** | **0.860** |
+| Cases passed (all checks) | 44/50 | 50/50 | **50/50** (in two runs) |
+| Route accuracy | 89% | 100% | **100%** |
+| RAGAS faithfulness | 0.89 | 0.97 | **0.96** |
+| LLM judge correctness (1-5) | 5.00 | 4.96 | **4.96** |
+| Cost per 1,000 questions | $0.96 | $3.18 | **$1.63** |
+| Median / p95 latency | 4.7 s / 16.9 s | 5.3 s / 10.4 s | **5.0 s / 9.9 s** |
 
-**End-to-end assistant** (`python -m eval.assistant_eval`): 45 labelled cases covering
-policy answers, "not in the policies", data questions, policy + data, multi-turn memory,
-actions and adversarial prompts. Scoring is deterministic, so it adds no judge-model tokens:
+Five of nano's six failures were the router picking the wrong path (which also made those answers
+slow and expensive); when it routed correctly, its answers scored as well as mini's. So only the
+router and the Cypher writer use `gpt-5.4-mini`: the same results as mini everywhere at about half
+the cost. The judge is calibrated in every run (5/5).
 
-- key-fact recall and citation hit
-- groundedness and "not found" correctness
-- **SQL execution accuracy**: the agent's result is compared with a gold query run under the same user's scope
-- action correctness
-- the database file unchanged after the run
-
-| Command | What it does | LLM cost |
-|---|---|---|
-| `python -m eval.assistant_eval --check` | validates the labels (facts are in the docs, gold SQL runs) | none |
-| `python -m eval.assistant_eval` | smoke subset, 12 cases | ~40 nano calls |
-| `python -m eval.assistant_eval --all` | all 45 cases | ~150 nano calls |
-| `python -m eval.assistant_eval --all --model gpt-5.4-mini` | model comparison | |
-
-Latest live smoke run (`gpt-5.4-nano`, reasoning effort low): **12/12 cases passed**.
-Routing, fact recall, citation hit, SQL execution accuracy, action accuracy and groundedness
-were all 100%, and the database was unchanged. It used about 2,000 tokens per question,
-with a median latency of 4.5 s (p95 8.4 s).
-
-Results are saved to `eval/results/`. The **Dashboard** shows live usage: answers by route,
-average and p95 latency, helpful rate from thumbs up/down, verified-answer rate, and tokens per answer.
-
-**Tests:** `cd backend && pytest` runs 75 tests in about 10 s. They use no API key and no tokens:
-
-- API tests
-- RAG pipeline tests
-- 23 SQL-safety tests: writes, PRAGMA and ATTACH, view bypass, runaway queries, scoping
-- assistant graph tests: routing, parallel branches, interrupt and resume, memory
-- SSE chat API tests
-- eval scoring tests
+**Tests:** `cd backend && pytest` (no API key, no tokens). `NEO4J_TESTS=1 pytest` adds live Neo4j
+tests for graph scoping, rollback, read-only transactions and rebuilds.
 
 ## Run locally
 
-**Requirements:** Python 3.12 and Node 20 or newer.
+**Requirements:** Python 3.12, Node 20+, and Docker (for Neo4j; optional).
 
 ```bash
 # 1. Backend
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -r backend/requirements.txt
-cp .env.example .env                 # add OPENAI_API_KEY for answers (search + data pages work without it)
+pip install -r backend/requirements.txt        # + backend/requirements-eval.txt for RAGAS
+cp .env.example .env                          # add OPENAI_API_KEY (and NEO4J_* for the graph)
 cd backend
-python -m app.db.seed                # creates + seeds data/hr_helpdesk.db (use --reset to rebuild)
-python -m app.rag.ingest             # builds the vector index (also done automatically on first use)
+python -m app.db.seed                         # creates + seeds data/hr_helpdesk.db
+python -m app.rag.ingest                      # vector index (also built automatically)
 uvicorn app.main:app --reload --port 8000
 
-# 2. Frontend (new terminal)
-cd frontend
-npm install
-npm run dev                          # http://localhost:5173
+# 2. Knowledge graph (optional; without it the graph route is switched off)
+docker run -d --name hr-neo4j -p 127.0.0.1:7474:7474 -p 127.0.0.1:7687:7687 \
+  -e NEO4J_AUTH=neo4j/your-password neo4j:5.26-community
+# set NEO4J_URI=bolt://localhost:7687 and NEO4J_PASSWORD in .env; the graph builds itself on first use
+
+# 3. Frontend (new terminal)
+cd frontend && npm install && npm run dev     # http://localhost:5173
 ```
 
-Use the **"Acting as"** selector in the top bar to switch between HR, manager and
-employee users. The assistant, approvals and data access all follow the selected user's role.
-
-API docs: http://localhost:8000/docs
-
-If port 8000 is busy (e.g. Unreal Editor uses it), run the API on another port and point the dev proxy at it:
-`uvicorn app.main:app --reload --port 8001` and `API_TARGET=http://127.0.0.1:8001 npm run dev`.
+Use the **"Acting as"** selector to switch between HR, manager and employee users; the
+assistant, approvals, data access and the graph explorer follow the selected user's role.
+API docs: http://localhost:8000/docs. If port 8000 is busy, run the API on 8001 and start the
+frontend with `API_TARGET=http://127.0.0.1:8001 npm run dev`.
 
 ### Docker
 
 ```bash
-docker compose up --build            # http://localhost:8080
+docker compose up --build                     # http://localhost:8080
 ```
 
-Two containers: the FastAPI backend (it seeds the database on first start) and nginx, which
-serves the React build and proxies `/api`, with buffering off so the assistant's progress
-events stream. The database, vector index, model cache and chat checkpoints persist in the
-`hr-state` volume.
+Three containers: Neo4j, the FastAPI backend (seeds the database on first start) and nginx (serves
+the React build and proxies `/api` with buffering off, so the assistant's progress streams).
+
+## Concurrency and scale
+
+This is a **working proof of concept**, not a load-tested production system. FastAPI serves
+endpoints from a threadpool, the slow AI work runs in background threads and streams progress,
+and the policy and data branches run in parallel. What limits it today: one server process,
+SQLite's single writer, the CPU re-ranker, the graph's per-user scoping (concurrent scoped graph
+queries wait for each other) and OpenAI rate limits. For hundreds of concurrent users the plan is Postgres
+(with native row-level security and a Postgres checkpointer), async LLM calls, several API
+workers, Neo4j access control instead of the rollback scoping, caching and rate limits, and then
+a load test.
 
 ## Data model
 
@@ -166,21 +201,13 @@ events stream. The database, vector index, model cache and chat checkpoints pers
 | `LeaveType`, `LeaveBalance`, `LeaveRequest` | Leave entitlements, balances per year, requests and approvals |
 | `PublicHoliday` | Holiday calendar (excluded from leave day counts) |
 | `ExpenseClaim` | Travel and expense reimbursement (submitted → approved → reimbursed) |
-| `ChatThread`, `ChatMessage` | Assistant conversations: answer, citations, SQL result, action card, latency, tokens, feedback |
+| `ChatThread`, `ChatMessage` | Assistant conversations: answer, citations, results, action card, latency, tokens, feedback |
 
-The first five tables keep the original `KGP_OPS.db` names and columns.
-
-## Roadmap
-
-| Phase | Scope | Status |
-|---|---|---|
-| 1 | Restructure, FastAPI backend, extended HR schema, React UI | ✅ Done |
-| 2 | Knowledge base (19 policies), persistent vector DB, hybrid search + reranking, Agentic RAG with citations | ✅ Done |
-| 3 | LangGraph router (policy / data / both / action), safe SQL agent with row-level security, approvals, memory, streaming chat UI | ✅ Done |
-| 4 | Retrieval + end-to-end evaluation, usage analytics, Docker, documentation | ✅ Done |
+The knowledge graph (Neo4j) is built from these tables plus the policies and rules; see
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#5c-knowledge-graph-graphrag-on-neo4j).
 
 ## Legacy app
 
 ```bash
-cd legacy && streamlit run app.py    # needs API_KEY in the root .env
+cd legacy && streamlit run app.py    # the original chatbot; needs API_KEY in the root .env
 ```
