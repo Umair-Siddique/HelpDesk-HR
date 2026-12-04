@@ -66,38 +66,25 @@ def test_allocation_closes_previous(client):
 
 
 def test_leave_apply_approve_updates_balance(client):
+    # A new employee gets leave balances for this year and next, so they can apply straight away.
     emp = _new_employee(client)
-    # A new employee has no balance rows yet -> annual leave is rejected.
     types = {t["code"]: t for t in client.get("/api/leave/types").json()}
     start = _next_weekday(date.today(), 10)
-    req = {"employee_id": emp["employee_id"], "leave_type_id": types["ANNUAL"]["leave_type_id"],
-           "start_date": str(start), "end_date": str(start)}
-    assert client.post("/api/leave/requests", json=req).status_code == 422
+    balances_url = f"/api/employees/{emp['employee_id']}/leave-balances"
+    for year in (date.today().year, date.today().year + 1):
+        assert {b["leave_type_code"] for b in client.get(balances_url, params={"year": year}).json()} == {
+            "ANNUAL", "SICK", "CASUAL"}
+    before = {b["leave_type_code"]: b for b in client.get(balances_url, params={"year": start.year}).json()}
 
-    # Use seeded employees (balances exist for the seed year); skip ones whose
-    # seeded history overlaps the chosen date.
-    year = start.year
-    if year != 2026:
-        pytest.skip("seed data only has leave balances for 2026")
-    req["leave_type_id"] = types["CASUAL"]["leave_type_id"]
-    for seeded in client.get("/api/employees", params={"department": "Engineering"}).json():
-        before = {b["leave_type_code"]: b for b in client.get(
-            f"/api/employees/{seeded['employee_id']}/leave-balances", params={"year": year}).json()}
-        if before["CASUAL"]["available_days"] < 1:
-            continue
-        req["employee_id"] = seeded["employee_id"]
-        res = client.post("/api/leave/requests", json=req)
-        if res.status_code == 201:
-            break
-        assert res.status_code == 409, res.text
-    else:
-        raise AssertionError("no seeded employee could apply for leave")
+    res = client.post("/api/leave/requests", json={
+        "employee_id": emp["employee_id"], "leave_type_id": types["CASUAL"]["leave_type_id"],
+        "start_date": str(start), "end_date": str(start)})
+    assert res.status_code == 201, res.text
     request_id = res.json()["leave_request_id"]
 
     decided = client.post(f"/api/leave/requests/{request_id}/decision", json={"action": "approve"})
     assert decided.json()["status"] == "approved"
-    after = {b["leave_type_code"]: b for b in
-             client.get(f"/api/employees/{seeded['employee_id']}/leave-balances", params={"year": year}).json()}
+    after = {b["leave_type_code"]: b for b in client.get(balances_url, params={"year": start.year}).json()}
     assert after["CASUAL"]["used_days"] == before["CASUAL"]["used_days"] + 1
 
     # Cannot decide twice.
@@ -108,10 +95,15 @@ def test_leave_apply_approve_updates_balance(client):
 def test_annual_leave_requires_advance_notice(client):
     seeded = client.get("/api/employees").json()[0]
     types = {t["code"]: t for t in client.get("/api/leave/types").json()}
-    tomorrow = date.today() + timedelta(days=1)
+    # A working day inside the 3-day notice period (not "tomorrow": on a Friday that is a Saturday).
+    holidays = {h["holiday_date"] for h in client.get("/api/holidays", params={"year": date.today().year}).json()}
+    soon = [d for d in (date.today() + timedelta(days=i) for i in range(3))
+            if d.weekday() < 5 and str(d) not in holidays]
+    if not soon:
+        pytest.skip("no working day within the notice period (e.g. a Friday holiday)")
     res = client.post("/api/leave/requests", json={
         "employee_id": seeded["employee_id"], "leave_type_id": types["ANNUAL"]["leave_type_id"],
-        "start_date": str(tomorrow), "end_date": str(tomorrow)})
+        "start_date": str(soon[0]), "end_date": str(soon[0])})
     assert res.status_code == 422
     assert "advance" in res.json()["detail"]
 

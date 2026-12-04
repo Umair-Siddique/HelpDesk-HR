@@ -13,8 +13,9 @@ from app.api.routes import chat, graph, hr, policy, workforce
 from app.core.config import BACKEND_DIR, PROJECT_ROOT, get_settings
 from app.core.errors import DomainError
 from app.db.models import Base
-from app.db.session import engine
+from app.db.session import SessionLocal, engine
 from app.rag.llm import describe_llm_error
+from app.services import leave as leave_service
 
 # Export .env into os.environ so LangChain/LangSmith pick up LANGSMITH_* tracing vars.
 load_dotenv(PROJECT_ROOT / ".env")
@@ -27,6 +28,9 @@ settings = get_settings()
 async def lifespan(_app: FastAPI):
     # Creates any missing tables. Data is loaded with `python -m app.db.seed`.
     Base.metadata.create_all(engine)
+    # Leave balances for this year and next (a new year, employees added later): idempotent.
+    with SessionLocal() as db:
+        leave_service.open_current_leave_years(db)
     yield
 
 

@@ -118,7 +118,7 @@ def percentile(values: list[float], p: float) -> float | None:
 
 
 def load_cases() -> list[dict]:
-    return [json.loads(line) for line in DATASET.read_text().splitlines() if line.strip()]
+    return [json.loads(line) for line in DATASET.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def gold_sql(case: dict, today: date) -> str:

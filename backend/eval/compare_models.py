@@ -22,7 +22,7 @@ RESULTS = Path(__file__).resolve().parent / "results"
 
 def latest(prefix: str, tag: str) -> dict | None:
     files = sorted(RESULTS.glob(f"{prefix}_*_{tag}.json"))
-    return json.loads(files[-1].read_text()) if files else None
+    return json.loads(files[-1].read_text(encoding="utf-8")) if files else None
 
 
 def category_rate(results: list[dict], cats: set[str]) -> str:
@@ -87,7 +87,7 @@ def main(tags: list[str]) -> None:
               "`eval.assistant_eval` (50 cases) and RAGAS / LLM-judge scores from `eval.judge_eval` (23 cases with "
               "reference answers). Costs use the prices in settings (`LLM_PRICES`).\n\n")
     out = RESULTS / "model_comparison.md"
-    out.write_text(header + text + "\n")
+    out.write_text(header + text + "\n", encoding="utf-8")
     print(f"\nSaved {out}")
 
 

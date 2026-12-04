@@ -29,6 +29,7 @@ from app.db.models import (
 )
 from app.db.session import SessionLocal, engine
 from app.services.calendar import working_days
+from app.services.leave import entitlement_for_year, open_current_leave_years
 
 RANDOM_SEED = 42
 REFERENCE_DATE = date(2026, 11, 20)  # "today" for generated history
@@ -190,10 +191,7 @@ def _joining_date(rng: random.Random) -> date:
 
 
 def _prorate(entitlement: float, joining: date) -> float:
-    if joining.year < YEAR:
-        return float(entitlement)
-    months = 12 - joining.month + 1
-    return round(entitlement * months / 12 * 2) / 2  # nearest half day
+    return entitlement_for_year(entitlement, joining, YEAR)
 
 
 def seed(db: Session, rng: random.Random) -> None:
@@ -388,6 +386,7 @@ def main() -> None:
             print("Database already has data. Use --reset to rebuild it.")
             return
         seed(db, random.Random(RANDOM_SEED))
+        open_current_leave_years(db)  # the demo history is 2026; also open balances for today's year and the next
         counts = {
             model.__tablename__: db.scalar(select(func.count()).select_from(model))
             for model in (Employee, Role, Shift, Stream, EmployeeAllocation, LeaveType,

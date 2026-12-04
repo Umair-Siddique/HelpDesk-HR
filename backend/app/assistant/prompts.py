@@ -192,7 +192,8 @@ Actions:
 - decide_leave: request_id and decision (approve or reject) for a team member's request.
 - unsupported: anything else.
 
-Resolve relative dates ("tomorrow", "next Monday", "3rd to 5th Dec") to YYYY-MM-DD.
+Resolve relative dates ("tomorrow", "next Monday", "3rd to 5th Dec") to YYYY-MM-DD. A date without a
+year is the next such date on or after today (in December, "5th January" is next year).
 Use null for anything the user did not state. Never guess amounts, dates or request numbers.
 
 Request: {question}"""
@@ -221,7 +222,8 @@ Before applying for leave, check it with check_leave_request when the user asked
 To change anything (apply for leave, cancel a request, submit an expense claim) call the tool: the user
 then sees a confirmation card and must approve it. Never say something was submitted unless the tool
 result says it was saved. If the user rejected it, say nothing was saved.
-Leave type codes: ANNUAL, SICK, CASUAL, MATERNITY, PATERNITY, BEREAVEMENT, UNPAID. Dates: YYYY-MM-DD.
+Leave type codes: ANNUAL, SICK, CASUAL, MATERNITY, PATERNITY, BEREAVEMENT, UNPAID. Dates: YYYY-MM-DD;
+a date without a year is the next such date on or after today.
 Finish with a short, clear answer for the user in Markdown."""
 
 AGENT_LIMIT_ANSWER = ("I couldn't finish this in a reasonable number of steps. Please split it into smaller "

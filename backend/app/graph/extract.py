@@ -158,7 +158,7 @@ def main() -> None:
     args = parser.parse_args()
     result = extract(args.model)
     RULES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    RULES_FILE.write_text(json.dumps(result, indent=2, ensure_ascii=False))
+    RULES_FILE.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"\n{len(result['rules'])} rules saved to {RULES_FILE.relative_to(Path.cwd()) if RULES_FILE.is_relative_to(Path.cwd()) else RULES_FILE}"
           f" ({len(result['rejected'])} rejected). Review the file before building the graph.")
 

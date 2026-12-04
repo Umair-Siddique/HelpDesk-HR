@@ -76,6 +76,60 @@ def get_leave_type(db: Session, leave_type_id: int) -> LeaveType:
     return leave_type
 
 
+def entitlement_for_year(entitlement: float, joining: date, year: int) -> float | None:
+    """Yearly entitlement, pro-rated by month in the joining year (nearest half day); None before joining."""
+    if joining.year > year:
+        return None
+    if joining.year < year:
+        return float(entitlement)
+    months = 12 - joining.month + 1
+    return round(entitlement * months / 12 * 2) / 2
+
+
+def open_leave_year(
+    db: Session, year: int, *, employee_ids: list[int] | None = None, today: date | None = None
+) -> int:
+    """Create the missing leave balances for `year` (idempotent). Returns how many were created.
+
+    Balances for next year are opened in advance, so employees can apply in December for
+    January leave, and new employees get balances too. Unused leave is carried forward
+    (Leave Policy §6, capped by the leave type's max_carry_forward_days) once the earlier
+    year has ended; it is recalculated each time, so late approvals are reflected.
+    """
+    today = today or date.today()
+    types = [lt for lt in db.scalars(select(LeaveType)) if lt.tracks_balance]
+    people = select(Employee.employee_id, Employee.joining_date)
+    if employee_ids is not None:
+        people = people.where(Employee.employee_id.in_(employee_ids))
+    rows = {(b.employee_id, b.leave_type_id, b.year): b
+            for b in db.scalars(select(LeaveBalance).where(LeaveBalance.year.in_((year - 1, year))))}
+    created = 0
+    for employee_id, joining in db.execute(people):
+        for lt in types:
+            balance = rows.get((employee_id, lt.leave_type_id, year))
+            if balance is None:
+                entitled = entitlement_for_year(lt.annual_entitlement_days, joining, year)
+                if entitled is None:
+                    continue
+                balance = LeaveBalance(employee_id=employee_id, leave_type_id=lt.leave_type_id, year=year,
+                                       entitled_days=entitled, carried_forward_days=0, used_days=0)
+                db.add(balance)
+                created += 1
+            previous = rows.get((employee_id, lt.leave_type_id, year - 1))
+            if previous is not None and year <= today.year:
+                unused = previous.entitled_days + previous.carried_forward_days - previous.used_days
+                balance.carried_forward_days = min(lt.max_carry_forward_days, max(0.0, unused))
+    db.commit()
+    return created
+
+
+def open_current_leave_years(db: Session, *, employee_ids: list[int] | None = None) -> int:
+    """Open this year's and next year's leave balances (run at startup, after seeding, for new employees)."""
+    today = date.today()
+    return sum(open_leave_year(db, year, employee_ids=employee_ids, today=today)
+               for year in (today.year, today.year + 1))
+
+
 def pending_days(db: Session, employee_id: int, leave_type_id: int, year: int) -> float:
     rows = db.scalars(
         select(LeaveRequest.days).where(
@@ -127,7 +181,9 @@ def check_leave_application(
     end_date: date,
     today: date | None = None,
 ) -> dict:
-    """Run every policy rule without writing anything (raises DomainError on a violation).
+    """Run every policy rule without saving a request (raises DomainError on a violation).
+
+    The only write is opening a missing leave year (open_leave_year), which is idempotent.
 
     Used by apply_for_leave and by the AI assistant to preview a request before
     the employee approves it, so both paths enforce exactly the same rules.
@@ -166,10 +222,17 @@ def check_leave_application(
 
     balance = None
     if leave_type.tracks_balance:
-        balance = next(
-            (b for b in get_balances(db, employee_id, start_date.year) if b["leave_type_id"] == leave_type_id),
-            None,
-        )
+        def find_balance():
+            return next(
+                (b for b in get_balances(db, employee_id, start_date.year) if b["leave_type_id"] == leave_type_id),
+                None,
+            )
+
+        balance = find_balance()
+        if balance is None and today.year <= start_date.year <= today.year + 1:
+            # This year's or next year's balances not opened yet (e.g. the server ran across 1 January).
+            open_leave_year(db, start_date.year, employee_ids=[employee_id], today=today)
+            balance = find_balance()
         if balance is None:
             raise ValidationError(f"No {leave_type.name} balance set up for {start_date.year}")
         if days > balance["available_days"]:

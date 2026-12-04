@@ -92,7 +92,7 @@ class PolicyIndex:
     # ---- manifest ----
     def _read_manifest(self) -> dict:
         if self.manifest_path.exists():
-            return json.loads(self.manifest_path.read_text())
+            return json.loads(self.manifest_path.read_text(encoding="utf-8"))
         return {"documents": {}}
 
     def _write_manifest(self, manifest: dict) -> None:

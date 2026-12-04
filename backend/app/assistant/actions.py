@@ -33,7 +33,8 @@ CLAIM_REJECT_AFTER_DAYS = 90
 
 
 def fmt_date(d: date) -> str:
-    return d.strftime("%a %-d %b %Y")
+    # Not strftime("%-d"): "%-d" exists only on Linux/macOS and raises ValueError on Windows.
+    return f"{d:%a} {d.day} {d:%b %Y}"
 
 
 def fmt_inr(amount: float) -> str:

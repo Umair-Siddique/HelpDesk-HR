@@ -62,8 +62,8 @@ def client(db_factory):
             yield db
 
     app.dependency_overrides[get_db] = override_get_db
-    with TestClient(app) as c:
-        yield c
+    # Not `with TestClient(app)`: that runs the app's startup, which opens leave years in the real database.
+    yield TestClient(app)
     app.dependency_overrides.clear()
 
 

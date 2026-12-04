@@ -16,6 +16,7 @@ from app.db.models import (
     Shift,
     Stream,
 )
+from app.services import leave as leave_service
 
 Manager = aliased(Employee)
 
@@ -105,6 +106,7 @@ def create_employee(db: Session, **fields) -> dict:
     except IntegrityError as exc:
         db.rollback()
         raise ConflictError("An employee with this email already exists") from exc
+    leave_service.open_current_leave_years(db, employee_ids=[employee.employee_id])
     return get_employee(db, employee.employee_id)
 
 

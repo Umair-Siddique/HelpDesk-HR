@@ -129,7 +129,7 @@ def collect(db: Session, docs: list[PolicyDocument]) -> dict:
                            "subject_type": "leave_type", "subject": r["code"]})
     if RULES_FILE.exists():
         enforced_keys = {(r["code"], r["section"]) for r in enforced_rules()}
-        for r in json.loads(RULES_FILE.read_text())["rules"]:
+        for r in json.loads(RULES_FILE.read_text(encoding="utf-8"))["rules"]:
             section_id = f"{r['doc_id']}#{r['section_path']}"
             if section_id not in {s["section_id"] for s in g["sections"]}:
                 continue  # the policy changed since extraction; skip rules that no longer match

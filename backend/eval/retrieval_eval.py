@@ -34,7 +34,7 @@ ACTIVE = {"status": "active"}
 
 
 def load_questions() -> list[dict]:
-    return [json.loads(line) for line in QUESTIONS.read_text().splitlines() if line.strip()]
+    return [json.loads(line) for line in QUESTIONS.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def ranked_ids(strategy: str, retriever: HybridRetriever, question: str, k: int = 10) -> list[str]:
