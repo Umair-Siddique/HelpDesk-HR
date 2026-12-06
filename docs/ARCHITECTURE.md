@@ -5,29 +5,69 @@ technology was chosen. For setup, see the [README](../README.md).
 
 ## 1. System overview
 
+Read the diagram from top to bottom: the browser sends every request to the backend, the
+backend either applies a business rule or asks the AI assistant, and everything is stored in
+the four stores at the bottom. Dotted arrows are read-only access.
+
 ```mermaid
-flowchart LR
-    U[Employee / Manager / HR] --> FE[React SPA<br/>TanStack Query, SSE client]
-    FE -- REST + Server-Sent Events --> API[FastAPI]
-    API --> SVC[Service layer<br/>leave, expenses, workforce rules]
-    API --> AG[Assistant graph<br/>LangGraph]
-    AG --> RAG[Agentic RAG subgraph]
-    AG --> SQL[Text-to-SQL agent]
-    AG --> ACT[HR actions]
-    AG --> AGT[Tool-calling agent<br/>create_agent + @tool]
-    AG --> KGQ[Text-to-Cypher]
-    ACT --> SVC
-    AGT --> SVC
-    KGQ -- read-only, scoped --> KG[(Neo4j<br/>knowledge graph)]
-    DB -. rebuilt when data changes .-> KG
-    SVC --> DB[(SQLite<br/>HR database)]
-    SQL -- read-only, row-level scoped --> DB
-    RAG --> VS[(Chroma<br/>vector index)]
-    RAG --> BM[BM25 index<br/>in memory]
-    RAG --> RR[FlashRank<br/>cross-encoder]
-    AG --> CK[(SQLite checkpointer<br/>memory + paused approvals)]
-    AG --> LLM[OpenAI<br/>gpt-5.4-nano / mini per step]
+flowchart TB
+    user(["Employee, manager or HR user"])
+
+    subgraph browser["① Browser: React web app"]
+        direction LR
+        pages["HR pages<br/>Leave, Expenses, Employees,<br/>Dashboard, Knowledge Graph"]
+        chat["HR Assistant<br/>chat window"]
+    end
+
+    subgraph backend["② Backend: FastAPI"]
+        direction TB
+        routes["API routes<br/>receive requests, no business rules"]
+        subgraph assistant["③ AI assistant: LangGraph"]
+            direction LR
+            router{"Router<br/>picks one path"}
+            rag["Policy answers<br/>Agentic RAG"]
+            sql["Data answers<br/>Text-to-SQL"]
+            act["Actions and agent<br/>wait for Approve"]
+            cypher["Relationship answers<br/>Text-to-Cypher"]
+            router --> rag & sql & act & cypher
+        end
+        services["Services<br/>every business rule: balances, notice,<br/>overlaps, leave limits, expense steps"]
+    end
+
+    subgraph stores["④ Storage"]
+        direction LR
+        vec[("Policy index<br/>Chroma + BM25")]
+        hrdb[("HR database<br/>SQLite")]
+        kg[("Knowledge graph<br/>Neo4j, rebuilt from<br/>the HR data")]
+        mem[("Chat memory<br/>checkpoints")]
+    end
+
+    openai["OpenAI<br/>nano or mini, per step"]
+
+    user --> pages & chat
+    pages -- "REST" --> routes
+    chat -- "REST + live progress (SSE)" --> routes
+    routes -- "forms" --> services
+    routes -- "chat messages" --> router
+    act -- "same rules as the forms" --> services
+    services -- "read + write" --> hrdb
+    rag -.-> vec
+    sql -. "only rows the user may see" .-> hrdb
+    cypher -. "only records the user may see" .-> kg
+    assistant --- mem
+    assistant --- openai
 ```
+
+How one request travels, for example *"Apply for casual leave on 10 December"* in the chat:
+
+1. **Browser**: the chat window sends the message to the backend and shows progress as it arrives.
+2. **Backend**: the API route hands chat messages to the assistant (form submissions go straight
+   to the services).
+3. **Assistant**: the router picks the path. Here it is an action: the request is read from the
+   message, checked by the **same service function as the Leave form**, and shown as an approval
+   card. The run pauses (its state is saved in chat memory) until the user clicks Approve.
+4. **Storage**: only after Approve does the service write the request to the HR database. AI-written
+   SQL and Cypher can only read, and only the rows and records the user is allowed to see.
 
 Three layers, each with one job:
 
@@ -222,9 +262,15 @@ to the SQL agent, which reads the same violations through the `LeavePolicyViolat
 | LangGraph SQLite checkpointer (`checkpoints.db`) | The graph state per thread: message history and any paused approval | Durable execution: follow-ups work, and approvals survive a restart |
 | `ChatThread` / `ChatMessage` tables | What the UI shows: answer, citations, SQL result, action card, latency, tokens, feedback | Listing, feedback and analytics are product data, not an execution log |
 
-Only the last 6 messages are sent to the router, which keeps the token cost per turn flat.
-Fields that belong to a single turn (route, policy, data, action, trace) are reset at the
-start of each turn.
+Only the last 6 messages are sent to the router (each cut to 400 characters) and to the agent,
+which keeps the token cost per turn flat however long the chat gets. The full history stays
+saved; it just isn't sent. The router rewrites every follow-up into a complete question
+("and casual leave?" becomes "How many casual leave days do I have left?"), and the policy,
+SQL and Cypher steps receive only that rewritten question, so they need no history at all.
+HR chats are short, so 6 messages are enough. For long conversations the next step would be a
+running summary of the older messages (one extra small call every few turns), not a bigger
+window. Fields that belong to a single turn (route, policy, data, action, trace) are reset at
+the start of each turn.
 
 ## 7. Cost and latency controls
 
@@ -232,7 +278,7 @@ start of each turn.
 |---|---|
 | `gpt-5.4-nano` for 10 of 12 steps, reasoning effort `low`, `max_tokens` cap | Cheapest capable model; small hidden reasoning budget |
 | `gpt-5.4-mini` only for the router and the Cypher writer (`LLM_STEP_MODELS`) | The steps where nano measurably failed; same 50/50 as mini everywhere at about half the cost (section 9b) |
-| Router also writes the search queries | Saves one call per policy question |
+| Router also writes the search queries | The policy search skips its own planning call: 4 AI calls per policy question instead of 5 |
 | Regex fast path for greetings and thanks; fixed off-topic reply | 0 tokens for chit-chat |
 | No summary call for empty SQL results; no merge call when one branch is empty | Fewer calls |
 | Local embeddings and reranker (fastembed, FlashRank) | Indexing and reranking cost nothing |

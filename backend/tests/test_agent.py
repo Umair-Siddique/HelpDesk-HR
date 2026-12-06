@@ -92,6 +92,22 @@ def test_agent_checks_then_applies_after_approval(env):
         assert saved.employee_id == me["employee_id"] and saved.status == "pending"
 
 
+def test_agent_tools_accept_everyday_leave_names_and_dates(env):
+    me = env.free_employee()
+    graph = env.build([
+        tool_call("check_leave_request", "c1", leave_type="Casual Leave", start_date="December 4, 2026"),
+        tool_call("apply_for_leave", "c2", leave_type="casual", start_date="4 December 2026"),
+        AIMessage(content="Done."),
+    ])
+    paused, config = run(graph, me, "Apply for a casual leave on 4 December if allowed")
+    from app.assistant.graph import paused_agent_steps
+
+    assert paused_agent_steps(graph, config)[0]["result"].startswith("Allowed: 1 working day")
+    card = paused.interrupts[0].value["action"]
+    assert card["status"] == "awaiting_approval"
+    assert {"label": "Leave type", "value": "Casual Leave"} in card["fields"]
+
+
 def test_rejected_change_saves_nothing(env):
     me = env.free_employee()
     graph = env.build([

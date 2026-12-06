@@ -43,7 +43,8 @@ class MergedAnswer(BaseModel):
 
 class ActionRequest(BaseModel):
     action: Literal["apply_leave", "submit_expense", "cancel_leave", "decide_leave", "unsupported"]
-    leave_type: str | None = Field(description="Leave type code, e.g. ANNUAL, SICK, CASUAL")
+    leave_type: Literal["ANNUAL", "SICK", "CASUAL", "MATERNITY", "PATERNITY", "BEREAVEMENT", "UNPAID"] | None = Field(
+        description="Leave type code")
     start_date: str | None = Field(description="YYYY-MM-DD")
     end_date: str | None = Field(description="YYYY-MM-DD; same as start_date for a single day")
     reason: str | None

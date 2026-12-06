@@ -22,7 +22,14 @@ from langgraph.types import interrupt
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
-from app.assistant.actions import EXPENSE_CATEGORIES, execute_action, fmt_date, prepare_action
+from app.assistant.actions import (
+    EXPENSE_CATEGORIES,
+    execute_action,
+    fmt_date,
+    leave_type_code,
+    parse_date,
+    prepare_action,
+)
 from app.assistant.prompts import ActionRequest
 from app.core.errors import DomainError
 from app.db.models import LeaveRequest, LeaveType, PublicHoliday
@@ -104,8 +111,11 @@ def build_agent_tools(session_factory, policy_search: Callable[[str], list[dict]
     @tool
     def list_public_holidays(from_date: str | None = None, to_date: str | None = None) -> str:
         """Company public holidays between two dates (YYYY-MM-DD). Defaults: today to the end of this year."""
-        start = date.fromisoformat(from_date) if from_date else _ctx().today
-        end = date.fromisoformat(to_date) if to_date else date(start.year, 12, 31)
+        try:
+            start = parse_date(from_date) if from_date else _ctx().today
+            end = parse_date(to_date) if to_date else date(start.year, 12, 31)
+        except ValueError:
+            return "Dates must be YYYY-MM-DD."
         with session_factory() as db:
             rows = list(db.scalars(select(PublicHoliday).where(PublicHoliday.holiday_date.between(start, end))
                                    .order_by(PublicHoliday.holiday_date)))
@@ -119,10 +129,10 @@ def build_agent_tools(session_factory, policy_search: Callable[[str], list[dict]
         ctx = _ctx()
         me, today = ctx.user["employee_id"], ctx.today
         try:
-            start = date.fromisoformat(start_date)
-            end = date.fromisoformat(end_date) if end_date else start
+            start = parse_date(start_date)
+            end = parse_date(end_date) if end_date else start
             with session_factory() as db:
-                lt = db.scalar(select(LeaveType).where(LeaveType.code == leave_type.upper()))
+                lt = db.scalar(select(LeaveType).where(LeaveType.code == (leave_type_code(leave_type) or "")))
                 if lt is None:
                     return f"Unknown leave type '{leave_type}'. Use one of: {LEAVE_TYPES}."
                 check = leave_service.check_leave_application(db, employee_id=me, leave_type_id=lt.leave_type_id,
@@ -151,8 +161,8 @@ def build_agent_tools(session_factory, policy_search: Callable[[str], list[dict]
         """Apply for leave for the signed-in user. The user sees a confirmation card and must approve it;
         the result says whether it was saved. leave_type is one of: ANNUAL, SICK, CASUAL, MATERNITY,
         PATERNITY, BEREAVEMENT, UNPAID. Dates are YYYY-MM-DD."""
-        return _approve_and_run(_request(action="apply_leave", leave_type=leave_type, start_date=start_date,
-                                         end_date=end_date or start_date, reason=reason))
+        return _approve_and_run(_request(action="apply_leave", leave_type=leave_type_code(leave_type),
+                                         start_date=start_date, end_date=end_date or start_date, reason=reason))
 
     @tool
     def cancel_leave_request(request_id: int) -> str:

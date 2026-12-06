@@ -10,7 +10,8 @@ The acting employee always comes from the session, never from the LLM output,
 so a prompt cannot make the assistant act for someone else.
 """
 
-from datetime import date
+import re
+from datetime import date, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
@@ -41,11 +42,50 @@ def fmt_inr(amount: float) -> str:
     return f"INR {amount:,.0f}" if float(amount).is_integer() else f"INR {amount:,.2f}"
 
 
+LEAVE_CODES = ("ANNUAL", "SICK", "CASUAL", "MATERNITY", "PATERNITY", "BEREAVEMENT", "UNPAID")
+# Everyday names for the leave types, so "vacation", "CL" or "Casual Leave" all work.
+LEAVE_SYNONYMS = {
+    "VACATION": "ANNUAL", "HOLIDAY": "ANNUAL", "PTO": "ANNUAL", "EARNED": "ANNUAL", "PRIVILEGE": "ANNUAL",
+    "EL": "ANNUAL", "PL": "ANNUAL", "AL": "ANNUAL", "MEDICAL": "SICK", "SL": "SICK", "CL": "CASUAL",
+    "COMPASSIONATE": "BEREAVEMENT", "LOP": "UNPAID", "LWP": "UNPAID",
+}
+DATE_FORMATS = ("%Y/%m/%d", "%d %B %Y", "%d %b %Y", "%B %d %Y", "%b %d %Y", "%d %B, %Y", "%B %d, %Y", "%b %d, %Y")
+
+
+def leave_type_code(value: str | None) -> str | None:
+    """'Casual Leave', 'casual', 'CL' or 'vacation' -> the leave type code; None if not recognised."""
+    words = re.sub(r"[^A-Z]+", " ", (value or "").upper()).split()
+    for word in words:
+        if word in LEAVE_CODES:
+            return word
+    for word in words:
+        if word in LEAVE_SYNONYMS:
+            return LEAVE_SYNONYMS[word]
+    if "LOSS OF PAY" in " ".join(words) or "WITHOUT PAY" in " ".join(words):
+        return "UNPAID"
+    return None
+
+
+def parse_date(value: str) -> date:
+    """YYYY-MM-DD, plus a few unambiguous spellings a model may return ("10 December 2026"). Raises ValueError."""
+    text = value.strip()
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        pass
+    for fmt in DATE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    raise ValueError(f"unrecognised date '{value}'")
+
+
 def _parse_date(value: str | None, label: str) -> date | None:
     if not value:
         return None
     try:
-        return date.fromisoformat(value)
+        return parse_date(value)
     except ValueError as exc:
         raise ValidationError(f"I couldn't read the {label} '{value}'. Please give a date like 2026-12-03.") from exc
 
@@ -112,7 +152,7 @@ def prepare_action(db: Session, user: dict, req: ActionRequest, today: date) -> 
 
 def _prepare_leave(db: Session, user: dict, req: ActionRequest, today: date) -> dict:
     types = {lt.code: lt for lt in db.scalars(select(LeaveType))}
-    code = (req.leave_type or "").upper()
+    code = leave_type_code(req.leave_type) or ""
     missing = []
     if code not in types:
         missing.append("leave type (" + ", ".join(lt.name for lt in types.values()) + ")")

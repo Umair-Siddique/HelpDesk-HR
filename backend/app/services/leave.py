@@ -210,15 +210,20 @@ def check_leave_application(
         )
 
     overlap = db.scalar(
-        select(LeaveRequest.leave_request_id).where(
+        select(LeaveRequest).options(joinedload(LeaveRequest.leave_type)).where(
             LeaveRequest.employee_id == employee_id,
             LeaveRequest.status.in_(("pending", "approved")),
             LeaveRequest.start_date <= end_date,
             LeaveRequest.end_date >= start_date,
-        )
+        ).limit(1)
     )
     if overlap is not None:
-        raise ConflictError(f"Overlaps with existing leave request #{overlap}")
+        span = (overlap.start_date.isoformat() if overlap.start_date == overlap.end_date
+                else f"{overlap.start_date.isoformat()} to {overlap.end_date.isoformat()}")
+        raise ConflictError(
+            f"These dates overlap your existing leave request #{overlap.leave_request_id} "
+            f"({overlap.leave_type.name}, {span}, {overlap.status}); cancel it or choose other dates"
+        )
 
     balance = None
     if leave_type.tracks_balance:

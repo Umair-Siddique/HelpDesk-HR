@@ -143,42 +143,61 @@ the cost. The judge is calibrated in every run (5/5).
 **Tests:** `cd backend && pytest` (no API key, no tokens). `NEO4J_TESTS=1 pytest` adds live Neo4j
 tests for graph scoping, rollback, read-only transactions and rebuilds.
 
-## Run locally
+## Run it
 
-**Requirements:** Python 3.12, Node 20+, and Docker (for Neo4j; optional).
+There are two ways to run the app. **Use one of them, not both.** They keep separate copies of
+the data, so a leave request made in one does not appear in the other.
+
+| | **Option 1: Docker** (to use or demo the app) | **Option 2: local development** (to change the code) |
+|---|---|---|
+| Open | http://localhost:8080 | http://localhost:5173 |
+| What starts | Neo4j, the backend and the web app, already connected | You start the backend and the web app; Neo4j is optional |
+| Knowledge graph | Always on | Only if you start Neo4j and set `NEO4J_*` in `.env` (step 2 below) |
+| After pulling new code | `docker compose up --build` | Restart the backend; the web app reloads by itself |
+| Needs | Docker Desktop | Python 3.12, Node 20+ (and Docker only for Neo4j) |
+
+Both need an OpenAI key: `cp .env.example .env`, then set `OPENAI_API_KEY` in `.env`.
+
+### Option 1: Docker
 
 ```bash
-# 1. Backend
+docker compose up --build                     # then open http://localhost:8080
+```
+
+Three containers start: Neo4j, the FastAPI backend (it creates and seeds the database on the
+first start) and nginx (serves the React app and passes the assistant's live progress through).
+Always keep `--build` after pulling new code; without it Docker reuses the old image.
+
+### Option 2: local development
+
+```bash
+# 1. Backend (terminal 1)
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r backend/requirements.txt        # + backend/requirements-eval.txt for RAGAS
-cp .env.example .env                          # add OPENAI_API_KEY (and NEO4J_* for the graph)
 cd backend
 python -m app.db.seed                         # creates + seeds data/hr_helpdesk.db
-python -m app.rag.ingest                      # vector index (also built automatically)
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000     # API docs: http://localhost:8000/docs
 
-# 2. Knowledge graph (optional; without it the graph route is switched off)
+# 2. Knowledge graph (optional): start Neo4j once...
 docker run -d --name hr-neo4j -p 127.0.0.1:7474:7474 -p 127.0.0.1:7687:7687 \
   -e NEO4J_AUTH=neo4j/your-password neo4j:5.26-community
-# set NEO4J_URI=bolt://localhost:7687 and NEO4J_PASSWORD in .env; the graph builds itself on first use
+#    ...then set these in .env and restart the backend (the graph builds itself on first use):
+#    NEO4J_URI=bolt://localhost:7687   NEO4J_USER=neo4j   NEO4J_PASSWORD=your-password
 
-# 3. Frontend (new terminal)
+# 3. Web app (terminal 2)
 cd frontend && npm install && npm run dev     # http://localhost:5173
 ```
 
-Use the **"Acting as"** selector to switch between HR, manager and employee users; the
-assistant, approvals, data access and the graph explorer follow the selected user's role.
-API docs: http://localhost:8000/docs. If port 8000 is busy, run the API on 8001 and start the
-frontend with `API_TARGET=http://127.0.0.1:8001 npm run dev`.
+If the Knowledge Graph page says *"The knowledge graph is turned off"*, step 2 was skipped:
+`NEO4J_URI` is empty in `.env`. Everything else works without it. After a restart of your
+computer, start Neo4j again with `docker start hr-neo4j`.
 
-### Docker
+If port 8000 is busy, run the API with `--port 8001` and start the web app with
+`API_TARGET=http://127.0.0.1:8001 npm run dev`.
 
-```bash
-docker compose up --build                     # http://localhost:8080
-```
-
-Three containers: Neo4j, the FastAPI backend (seeds the database on first start) and nginx (serves
-the React build and proxies `/api` with buffering off, so the assistant's progress streams).
+In both options, the **"Acting as"** selector at the top switches between HR, manager and
+employee users; the assistant, approvals, data access and the graph explorer follow the
+selected user's role.
 
 ## Concurrency and scale
 
