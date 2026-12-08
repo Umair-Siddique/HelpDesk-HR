@@ -111,9 +111,9 @@ Stream(stream_id, stream_name, description)  -- streams: Support, Development, A
 EmployeeAllocation(allocation_id, employee_id, role_id, shift_id, stream_id, start_date, end_date)
   -- end_date IS NULL means the current allocation
 LeaveType(leave_type_id, code, name, annual_entitlement_days, max_carry_forward_days,
-  requires_advance_notice, is_paid)
+  requires_advance_notice, is_paid, description)
   -- codes: ANNUAL, SICK, CASUAL, MATERNITY, PATERNITY, BEREAVEMENT, UNPAID
-LeaveBalance(employee_id, leave_type_id, year, entitled_days, carried_forward_days, used_days)
+LeaveBalance(leave_balance_id, employee_id, leave_type_id, year, entitled_days, carried_forward_days, used_days)
   -- carried_forward_days = days brought INTO this year from last year (not what may be carried out)
 LeaveRequest(leave_request_id, employee_id, leave_type_id, start_date, end_date, days, reason,
   status 'pending'|'approved'|'rejected'|'cancelled', approver_id, created_at, decided_at)

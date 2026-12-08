@@ -199,6 +199,24 @@ In both options, the **"Acting as"** selector at the top switches between HR, ma
 employee users; the assistant, approvals, data access and the graph explorer follow the
 selected user's role.
 
+### LangSmith tracing (optional)
+
+No code changes are needed: LangChain and LangGraph send traces to LangSmith when these are
+set in `.env` (create an API key at smith.langchain.com under Settings → API Keys):
+
+```bash
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=lsv2_...
+LANGSMITH_PROJECT=hr-helpdesk     # traces appear under this project name
+# LANGSMITH_ENDPOINT=https://eu.api.smith.langchain.com   # only for an EU-region account
+```
+
+Then restart the backend: `docker compose up -d --force-recreate backend` for Docker (a plain
+`restart` keeps the old settings), or stop and start `uvicorn` for local development. Each
+chat message then shows up as a trace with every step inside it (router, search, SQL,
+answer), with the prompt, the output, tokens and time for each step. Set `LANGSMITH_TRACING=false` to stop.
+The tests never send traces.
+
 ## Concurrency and scale
 
 This is a **working proof of concept**, not a load-tested production system. FastAPI serves
